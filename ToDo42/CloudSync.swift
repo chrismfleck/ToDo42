@@ -920,6 +920,7 @@ final class CloudSync {
                     )
                 } else {
                     if preferCatalogFetch {
+                        self.lastRelistedCount = 0
                         PairSession.shared.statusMessage = "Syncing with iCloud… (downloading)"
                     }
                     try await self.pull(
@@ -942,6 +943,9 @@ final class CloudSync {
                     // upload). Does not recreate old partner zombies — only recent
                     // items we authored, and never over a delete tombstone.
                     try await self.pushMissingLocals(afterPull)
+                    if preferCatalogFetch {
+                        await self.relistMissingFromCatalog(afterPull)
+                    }
                 }
                 // Clear a prior failure banner once sync completes. Keep
                 // success/diagnostic lines from upload / Force sync.
@@ -1136,6 +1140,9 @@ final class CloudSync {
             }
             if lastPrunedGhostCount > 0 {
                 line += "\nCleared \(lastPrunedGhostCount) ghost catalog ids (no iCloud row)."
+            }
+            if lastRelistedCount > 0 {
+                line += "\nPut \(lastRelistedCount) missing items back on the shared list. Force sync on the other phone."
             }
             if !sample.isEmpty, fetched.records.count < sample.count {
                 line += "\nSome catalog ids have no item row — partner should Force sync to re-upload."
@@ -1872,6 +1879,83 @@ final class CloudSync {
         }
     }
 
+    /// Force sync: items that saved to iCloud but never joined `pair.itemIDs`
+    /// stay invisible on the other phone. Re-list live rows. Upload our own
+    /// rows that never landed, including ones older than the 7-day catch-up.
+    private func relistMissingFromCatalog(_ items: [TodoItem]) async {
+        lastRelistedCount = 0
+        guard let pairID = PairSession.shared.pairID, !pairID.isEmpty else { return }
+        guard let pair = try? await database.record(for: CKRecord.ID(recordName: "pair-\(pairID)")) else { return }
+        let catalogRaw = pair["itemIDs"] as? String
+        let live = Set(CloudKitValues.liveItemIDs(in: catalogRaw))
+        var blocked = Set(CloudKitValues.deletedIDs(in: catalogRaw))
+        blocked.formUnion(
+            (pair["deletedIDs"] as? String ?? "")
+                .split(separator: ",")
+                .map(String.init)
+                .filter { !$0.isEmpty }
+        )
+        blocked.formUnion(DeletedItemLedger.ids(pairID: pairID))
+        let role = PairSession.shared.role?.rawValue
+        let candidates = items.filter { item in
+            let id = item.id.uuidString
+            if live.contains(id) || blocked.contains(id) { return false }
+            if DeletedItemLedger.containsURL(pairID: pairID, urlString: item.urlString) { return false }
+            return !item.title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        }
+        guard !candidates.isEmpty else { return }
+        PairSession.shared.statusMessage = "Syncing with iCloud… (sharing \(candidates.count) missing items)"
+        let fetched = await fetchNamedRecords(candidates.map { "item-\($0.id.uuidString)" })
+        var byName: [String: CKRecord] = [:]
+        for record in fetched.records {
+            byName[record.recordID.recordName] = record
+        }
+        var register: [String] = []
+        var upload: [TodoItem] = []
+        for item in candidates {
+            let name = "item-\(item.id.uuidString)"
+            let remote = byName[name]
+            let remotePair = (remote?["pairID"] as? String ?? "")
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+            let step = RemoteItemApply.catalogGap(
+                inLiveCatalog: false,
+                blocked: false,
+                remoteFound: remote != nil,
+                remoteConfirmedMissing: fetched.unknownNames.contains(name),
+                tombstone: RemoteItemApply.isTombstone(notifyKind: remote?["notifyKind"] as? String),
+                pairMatches: remotePair.isEmpty || remotePair == pairID,
+                authoredByMe: RemoteItemApply.isOwnEdit(lastEditor: item.lastEditor, myRole: role)
+            )
+            switch step {
+            case .register:
+                register.append(item.id.uuidString)
+            case .upload:
+                upload.append(item)
+            case .skip:
+                break
+            }
+        }
+        if !upload.isEmpty {
+            PairSession.shared.statusMessage = "Syncing with iCloud… (uploading \(upload.count) missing items)"
+        }
+        for item in upload {
+            do {
+                try await saveItem(item, notifyKind: "add", allowCreate: true)
+                register.append(item.id.uuidString)
+            } catch {
+                continue
+            }
+        }
+        let unique = Array(Set(register))
+        guard !unique.isEmpty else { return }
+        do {
+            try await registerItemIDs(unique, retries: 5)
+            lastRelistedCount = unique.count
+        } catch {
+            // A lost catalog race is retried on the next Force sync.
+        }
+    }
+
     private func fetchRemoteItemRecords(
         pairID: String,
         listedIDs: [String],
@@ -2020,6 +2104,8 @@ final class CloudSync {
     private(set) var lastPullFetchedCount = 0
     /// Ghost pair.itemIDs cleared on the last Force sync (no TDItem row).
     private(set) var lastPrunedGhostCount = 0
+    /// Local items Force sync put back on the shared catalog or uploaded.
+    private(set) var lastRelistedCount = 0
 
     private func fetchRecoverableItemRecords(oldCode: String) async -> (records: [CKRecord], emptyMessage: String) {
         var found: [String: CKRecord] = [:]

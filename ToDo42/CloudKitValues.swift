@@ -328,6 +328,33 @@ enum RemoteItemApply {
         return editor == (myRole ?? "")
     }
 
+    /// What Force sync should do with a local item that is not in `pair.itemIDs`.
+    /// A live row is only re-listed. A missing row is uploaded only when we
+    /// authored it. Deletes, tombstones, and another list's row stay untouched.
+    enum CatalogGap: Equatable {
+        case skip
+        case register
+        case upload
+    }
+
+    static func catalogGap(
+        inLiveCatalog: Bool,
+        blocked: Bool,
+        remoteFound: Bool,
+        remoteConfirmedMissing: Bool,
+        tombstone: Bool,
+        pairMatches: Bool,
+        authoredByMe: Bool
+    ) -> CatalogGap {
+        if inLiveCatalog || blocked { return .skip }
+        if remoteFound {
+            if tombstone || !pairMatches { return .skip }
+            return .register
+        }
+        if remoteConfirmedMissing, authoredByMe { return .upload }
+        return .skip
+    }
+
     /// A live CloudKit row missing from the shared catalog is usually a brand-new
     /// add whose `registerItemIDs` raced behind the TDItem push that wakes the
     /// partner. Accept `notifyKind == "add"` or a recently created row so the

@@ -1,5 +1,5 @@
 #!/bin/bash
-# Sync this checkout to BRANCH (default: sauerkraut on Recipe 4 Two / Build 215),
+# Sync this checkout to BRANCH (default: relist missing partner items / Build 216),
 # close Xcode, open the right project.
 # After git reset, the script re-execs itself so stamp checks always match the
 # newly pulled files (hard-coded 176 vs 177 used to fail mid-run).

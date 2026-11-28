@@ -111,6 +111,30 @@ enum RemoteItemApply {
         if editor.isEmpty { return true }
         return editor == (myRole ?? "")
     }
+
+    enum CatalogGap: Equatable {
+        case skip
+        case register
+        case upload
+    }
+
+    static func catalogGap(
+        inLiveCatalog: Bool,
+        blocked: Bool,
+        remoteFound: Bool,
+        remoteConfirmedMissing: Bool,
+        tombstone: Bool,
+        pairMatches: Bool,
+        authoredByMe: Bool
+    ) -> CatalogGap {
+        if inLiveCatalog || blocked { return .skip }
+        if remoteFound {
+            if tombstone || !pairMatches { return .skip }
+            return .register
+        }
+        if remoteConfirmedMissing, authoredByMe { return .upload }
+        return .skip
+    }
     static func isProvisionalCatalogAdd(
         notifyKind: String?,
         createdAt: Date,
@@ -223,6 +247,53 @@ expectBool("nil editor = mine", RemoteItemApply.isOwnEdit(lastEditor: nil, myRol
 expectBool("same role = mine", RemoteItemApply.isOwnEdit(lastEditor: "chris", myRole: "chris"), true)
 expectBool("padded same role = mine", RemoteItemApply.isOwnEdit(lastEditor: " chris ", myRole: "chris"), true)
 expectBool("partner role = not mine", RemoteItemApply.isOwnEdit(lastEditor: "deena", myRole: "chris"), false)
+
+print("\n== catalogGap: missing items are re-listed, deletes stay gone ==")
+func expectGap(_ label: String, _ got: RemoteItemApply.CatalogGap, _ want: RemoteItemApply.CatalogGap) {
+    let ok = got == want
+    if !ok { failures += 1 }
+    print("\(ok ? "ok  " : "FAIL") \(label) = \(got) (want \(want))")
+}
+expectGap(
+    "already listed",
+    RemoteItemApply.catalogGap(inLiveCatalog: true, blocked: false, remoteFound: true, remoteConfirmedMissing: false, tombstone: false, pairMatches: true, authoredByMe: true),
+    .skip
+)
+expectGap(
+    "live row missing from catalog",
+    RemoteItemApply.catalogGap(inLiveCatalog: false, blocked: false, remoteFound: true, remoteConfirmedMissing: false, tombstone: false, pairMatches: true, authoredByMe: false),
+    .register
+)
+expectGap(
+    "our row never uploaded",
+    RemoteItemApply.catalogGap(inLiveCatalog: false, blocked: false, remoteFound: false, remoteConfirmedMissing: true, tombstone: false, pairMatches: true, authoredByMe: true),
+    .upload
+)
+expectGap(
+    "partner row missing on server",
+    RemoteItemApply.catalogGap(inLiveCatalog: false, blocked: false, remoteFound: false, remoteConfirmedMissing: true, tombstone: false, pairMatches: true, authoredByMe: false),
+    .skip
+)
+expectGap(
+    "tombstone",
+    RemoteItemApply.catalogGap(inLiveCatalog: false, blocked: false, remoteFound: true, remoteConfirmedMissing: false, tombstone: true, pairMatches: true, authoredByMe: true),
+    .skip
+)
+expectGap(
+    "marked deleted",
+    RemoteItemApply.catalogGap(inLiveCatalog: false, blocked: true, remoteFound: false, remoteConfirmedMissing: true, tombstone: false, pairMatches: true, authoredByMe: true),
+    .skip
+)
+expectGap(
+    "other pair's row",
+    RemoteItemApply.catalogGap(inLiveCatalog: false, blocked: false, remoteFound: true, remoteConfirmedMissing: false, tombstone: false, pairMatches: false, authoredByMe: true),
+    .skip
+)
+expectGap(
+    "fetch still in doubt",
+    RemoteItemApply.catalogGap(inLiveCatalog: false, blocked: false, remoteFound: false, remoteConfirmedMissing: false, tombstone: false, pairMatches: true, authoredByMe: true),
+    .skip
+)
 
 print("\n== isProvisionalCatalogAdd: partner must accept raced new adds ==")
 let now = Date()
