@@ -126,6 +126,9 @@ final class PairSession {
     var myHeartLabel: String { trimmedMyName.isEmpty ? "YourName" : trimmedMyName }
     var partnerHeartLabel: String { trimmedPartnerName.isEmpty ? "PartnerName" : trimmedPartnerName }
     var revealCategoryRaw: String?
+    /// Set when a notification or save4two:// link asks to open an item that
+    /// is not on screen yet. Cleared once the item page is shown.
+    var pendingOpenItemID: UUID?
 
     func takeRevealCategory() -> ItemCategory? {
         guard let raw = revealCategoryRaw else { return nil }
@@ -2847,8 +2850,17 @@ final class CloudSync {
         guard claimNotice(record, kind: kind) else { return }
         let content = UNMutableNotificationContent()
         content.title = title
-        content.body = body
         content.sound = .default
+        if let itemID = ItemOpenLink.itemID(fromRecordName: record.recordID.recordName) {
+            let link = ItemOpenLink.url(itemID: itemID).absoluteString
+            content.body = "\(body)\n\(link)"
+            content.userInfo = [
+                "itemID": itemID.uuidString,
+                "link": link,
+            ]
+        } else {
+            content.body = body
+        }
         let request = UNNotificationRequest(identifier: UUID().uuidString, content: content, trigger: nil)
         UNUserNotificationCenter.current().add(request)
     }
