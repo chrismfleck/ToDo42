@@ -247,7 +247,8 @@ enum ItemOpenLink {
         guard let dict = value as? NSDictionary else { return nil }
         var out: [AnyHashable: Any] = [:]
         for (key, val) in dict {
-            out[key as AnyHashable] = val
+            guard let key = key as? AnyHashable else { continue }
+            out[key] = val
         }
         return out
     }
