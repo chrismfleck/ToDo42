@@ -572,6 +572,8 @@ struct ContentView: View {
             importSharedDrafts()
             seedIfNeeded()
             repairSampleLinks()
+            repairSauerkrautCategory()
+            openPendingLinkedItem()
             normalizeStoredText()
             offerPairRestoreIfNeeded()
             Task { await refreshFromCloud() }
@@ -593,8 +595,20 @@ struct ContentView: View {
                 syncPollTask = nil
             }
         }
+        .onChange(of: items.count) { _, _ in
+            openPendingLinkedItem()
+        }
         .onChange(of: pairSession.pairID) { _, _ in
+            repairSauerkrautCategory()
             startSyncPolling()
+        }
+        .onOpenURL { url in
+            guard let itemID = ItemOpenLink.itemID(from: url) else { return }
+            openLinkedItem(itemID)
+        }
+        .onReceive(NotificationCenter.default.publisher(for: .todo42OpenItem)) { note in
+            guard let itemID = note.object as? UUID else { return }
+            openLinkedItem(itemID)
         }
         .onReceive(NotificationCenter.default.publisher(for: .todo42CloudPush)) { _ in
             // AppDelegate already ran handleRemoteNotification (with record hints).
@@ -602,6 +616,8 @@ struct ContentView: View {
             Task { @MainActor in
                 seedIfNeeded()
                 repairSampleLinks()
+                repairSauerkrautCategory()
+                openPendingLinkedItem()
                 if let cat = PairSession.shared.takeRevealCategory() {
                     selectCategory(cat)
                 }
@@ -946,6 +962,8 @@ struct ContentView: View {
         // list stayed stale until another manual refresh.
         seedIfNeeded()
         repairSampleLinks()
+        repairSauerkrautCategory()
+        openPendingLinkedItem()
         // Leave CloudKit sortOrder as pulled. The list ranks from hearts, done,
         // and created date. Rewriting sortOrder here made the next poll apply
         // the same reorder row again and banner "reordered the list".
@@ -988,9 +1006,32 @@ struct ContentView: View {
         )
         seedIfNeeded()
         repairSampleLinks()
+        repairSauerkrautCategory()
+        openPendingLinkedItem()
         if let cat = PairSession.shared.takeRevealCategory() {
             selectCategory(cat)
         }
+    }
+
+    /// Open the item named by a notification link. If it has not synced in yet,
+    /// keep the id and try again after the next pull.
+    private func openLinkedItem(_ id: UUID) {
+        let match = pairScopedItems.first(where: { $0.id == id })
+            ?? items.first(where: { $0.id == id })
+        guard let match else {
+            pairSession.pendingOpenItemID = id
+            return
+        }
+        pairSession.pendingOpenItemID = nil
+        if let cat = match.categories.first {
+            selectCategory(cat)
+        }
+        selectedItem = match
+    }
+
+    private func openPendingLinkedItem() {
+        guard let id = pairSession.pendingOpenItemID else { return }
+        openLinkedItem(id)
     }
 
     private func normalizeSortOrders() {
@@ -1067,6 +1108,20 @@ struct ContentView: View {
             let expected = OpenableURL.from(seed.urlString)?.absoluteString ?? seed.urlString
             if current == expected { continue }
             item.urlString = expected
+            PairSession.shared.noteLocalEdit(item, kind: "edit")
+        }
+    }
+
+    /// The sauerkraut preload belongs on Recipe 4 Two. Also runs while paired,
+    /// so a copy already sitting on Table 4 Two moves after this build opens.
+    /// Assign `categories` (not `category`) so Table 4 Two is replaced.
+    private func repairSauerkrautCategory() {
+        for item in pairScopedItems {
+            guard let next = SampleData.misfiledSauerkrautCategories(
+                title: item.title,
+                categories: item.categories
+            ) else { continue }
+            item.categories = next
             PairSession.shared.noteLocalEdit(item, kind: "edit")
         }
     }

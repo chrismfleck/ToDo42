@@ -43,9 +43,27 @@ final class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCent
     ) -> Bool {
         UNUserNotificationCenter.current().delegate = self
         application.registerForRemoteNotifications()
+        if let remote = launchOptions?[.remoteNotification] as? [AnyHashable: Any],
+           let itemID = ItemOpenLink.itemID(from: remote) {
+            Task { @MainActor in
+                PairSession.shared.pendingOpenItemID = itemID
+            }
+        }
         // Visible in Xcode console — proves which binary launched.
         print(">>> Save4Two AppBuild \(AppBuild.number) SRC <<<")
         return true
+    }
+
+    func userNotificationCenter(
+        _ center: UNUserNotificationCenter,
+        didReceive response: UNNotificationResponse
+    ) async {
+        let info = response.notification.request.content.userInfo
+        guard let itemID = ItemOpenLink.itemID(from: info) else { return }
+        await MainActor.run {
+            PairSession.shared.pendingOpenItemID = itemID
+            NotificationCenter.default.post(name: .todo42OpenItem, object: itemID)
+        }
     }
 
     func application(
@@ -63,6 +81,9 @@ final class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCent
                 modelContext: container.mainContext,
                 userInfo: userInfo
             )
+            if let itemID = PairSession.shared.pendingOpenItemID {
+                NotificationCenter.default.post(name: .todo42OpenItem, object: itemID)
+            }
             completionHandler(.newData)
         }
     }
@@ -83,6 +104,7 @@ final class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCent
 
 extension Notification.Name {
     static let todo42CloudPush = Notification.Name("todo42CloudPush")
+    static let todo42OpenItem = Notification.Name("todo42OpenItem")
 }
 
 private struct PaletteHost: View {

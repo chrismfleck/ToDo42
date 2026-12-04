@@ -191,7 +191,69 @@ enum ItemDuplicatePick {
     }
 }
 
-/// Primary + companion bottom photos per list item.
+/// `save4two://item/<uuid>` opens that list item. Notification taps and
+/// CloudKit pushes carry the same id.
+enum ItemOpenLink {
+    static let scheme = "save4two"
+
+    static func url(itemID: UUID) -> URL {
+        URL(string: "\(scheme)://item/\(itemID.uuidString)")!
+    }
+
+    static func itemID(from url: URL) -> UUID? {
+        guard url.scheme?.lowercased() == scheme else { return nil }
+        let host = url.host?.lowercased() ?? ""
+        if host == "item" {
+            let part = url.path.trimmingCharacters(in: CharacterSet(charactersIn: "/"))
+            if let id = UUID(uuidString: part) { return id }
+        }
+        let pieces = url.path.split(separator: "/").map(String.init)
+        if host.isEmpty, pieces.count >= 2, pieces[0].lowercased() == "item" {
+            return UUID(uuidString: pieces[1])
+        }
+        if let raw = URLComponents(url: url, resolvingAgainstBaseURL: false)?
+            .queryItems?
+            .first(where: { $0.name == "id" })?
+            .value {
+            return UUID(uuidString: raw)
+        }
+        return nil
+    }
+
+    static func itemID(fromRecordName name: String) -> UUID? {
+        let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        if trimmed.hasPrefix("item-") {
+            return UUID(uuidString: String(trimmed.dropFirst("item-".count)))
+        }
+        if let slot = RemoteItemApply.extraSlot(recordName: trimmed) {
+            let raw = String(trimmed.dropFirst(ItemPhotos.recordPrefix(slot: slot).count))
+            return UUID(uuidString: raw)
+        }
+        return UUID(uuidString: trimmed)
+    }
+
+    static func itemID(from userInfo: [AnyHashable: Any]) -> UUID? {
+        if let raw = userInfo["itemID"] as? String, let id = UUID(uuidString: raw) { return id }
+        if let link = userInfo["link"] as? String, let url = URL(string: link), let id = itemID(from: url) {
+            return id
+        }
+        guard let ck = dictionary(userInfo["ck"]), let qry = dictionary(ck["qry"]) else { return nil }
+        guard let rid = qry["rid"] as? String else { return nil }
+        return itemID(fromRecordName: rid)
+    }
+
+    private static func dictionary(_ value: Any?) -> [AnyHashable: Any]? {
+        if let dict = value as? [AnyHashable: Any] { return dict }
+        guard let dict = value as? NSDictionary else { return nil }
+        var out: [AnyHashable: Any] = [:]
+        for (key, val) in dict {
+            guard let key = key as? AnyHashable else { continue }
+            out[key] = val
+        }
+        return out
+    }
+}
+
 enum ItemPhotos {
     /// Max photos on one item (1 primary + extras).
     static let maxCount = 10
@@ -326,6 +388,33 @@ enum RemoteItemApply {
         let editor = (lastEditor ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
         if editor.isEmpty { return true }
         return editor == (myRole ?? "")
+    }
+
+    /// What Force sync should do with a local item that is not in `pair.itemIDs`.
+    /// A live row is only re-listed. A missing row is uploaded only when we
+    /// authored it. Deletes, tombstones, and another list's row stay untouched.
+    enum CatalogGap: Equatable {
+        case skip
+        case register
+        case upload
+    }
+
+    static func catalogGap(
+        inLiveCatalog: Bool,
+        blocked: Bool,
+        remoteFound: Bool,
+        remoteConfirmedMissing: Bool,
+        tombstone: Bool,
+        pairMatches: Bool,
+        authoredByMe: Bool
+    ) -> CatalogGap {
+        if inLiveCatalog || blocked { return .skip }
+        if remoteFound {
+            if tombstone || !pairMatches { return .skip }
+            return .register
+        }
+        if remoteConfirmedMissing, authoredByMe { return .upload }
+        return .skip
     }
 
     /// A live CloudKit row missing from the shared catalog is usually a brand-new
