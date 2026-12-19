@@ -218,8 +218,17 @@ function loadCloudKitScript() {
   });
 }
 
+function sanitizeToken(raw) {
+  return String(raw || "")
+    .replace(/\s+/g, "")
+    .replace(/^['"]|['"]$/g, "");
+}
+
 async function configureCloudKit(token) {
   await loadCloudKitScript();
+  if (state.ckReady && window.CloudKit?.getDefaultContainer) {
+    return;
+  }
   window.CloudKit.configure({
     containers: [
       {
@@ -602,9 +611,13 @@ async function saveNewItem() {
 }
 
 function friendlyError(error) {
-  const message = error?.message || error?.ckErrorCode || String(error);
-  if (/ENCOUNTERED_ERROR|AUTH|not authenticated|sign in/i.test(message)) {
-    return "Sign in with Apple ID failed or expired. Check the API token and allowed origin, then try again.";
+  const message = error?.reason || error?.message || error?.ckErrorCode || String(error);
+  const code = error?.ckErrorCode ? ` (${error.ckErrorCode})` : "";
+  if (/already configured|configure/i.test(message)) {
+    return "CloudKit was already started in this tab. Reload the page, then paste the token once on the first screen.";
+  }
+  if (/ENCOUNTERED_ERROR|AUTH|not authenticated|sign in|origin/i.test(message)) {
+    return `Apple rejected this page’s origin (${location.origin}). In Tokens & Keys use Post Message and Any Domain, Save, then reload.${code} ${message}`;
   }
   if (/unknown item|NOT_FOUND|not found/i.test(message)) {
     return "That record was not in iCloud. Check the invite code, and that this token is on the Production container.";
@@ -615,7 +628,7 @@ function friendlyError(error) {
   if (/Could not load CloudKit/i.test(message)) {
     return message;
   }
-  return `CloudKit: ${message}`;
+  return `CloudKit: ${message}${code}`;
 }
 
 async function startAuth() {
@@ -648,9 +661,9 @@ async function startAuth() {
 
 function wire() {
   $("save-token").addEventListener("click", async () => {
-    const token = $("api-token").value.trim();
+    const token = sanitizeToken($("api-token").value);
     if (!token) {
-      setStatus("setup-status", "Paste the CloudKit web API token Chris creates in the dashboard.", "error");
+      setStatus("setup-status", "Paste the CloudKit web API token into the box above, then Continue. Do not paste it into Change API token.", "error");
       return;
     }
     sessionStorage.setItem(TOKEN_KEY, token);
@@ -660,7 +673,8 @@ function wire() {
   $("change-token").addEventListener("click", () => {
     sessionStorage.removeItem(TOKEN_KEY);
     state.token = "";
-    show("setup-screen");
+    state.ckReady = false;
+    location.reload();
   });
   $("open-pair").addEventListener("click", async () => {
     state.seat = $("seat").value;
@@ -730,7 +744,7 @@ async function boot() {
   await loadLocalConfig();
   wire();
   fillAddCategories();
-  state.token = readToken();
+  state.token = sanitizeToken(readToken());
   if (layoutPreviewRequested()) {
     showLayoutPreview();
     return;
