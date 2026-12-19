@@ -616,7 +616,10 @@ function friendlyError(error) {
   if (/already configured|configure/i.test(message)) {
     return "CloudKit was already started in this tab. Reload the page, then paste the token once on the first screen.";
   }
-  if (/ENCOUNTERED_ERROR|AUTH|not authenticated|sign in|origin/i.test(message)) {
+  if (/AUTHENTICATION_FAILED|correct API Token/i.test(message)) {
+    return `Apple did not accept this token for ${CONTAINER_ID} (${ENVIRONMENT}). Copy the token from Tokens & Keys while Production is selected, Save Changes, then try a private window.${code} ${message}`;
+  }
+  if (/origin/i.test(message)) {
     return `Apple rejected this page’s origin (${location.origin}). In Tokens & Keys use Post Message and Any Domain, Save, then reload.${code} ${message}`;
   }
   if (/unknown item|NOT_FOUND|not found/i.test(message)) {
@@ -644,7 +647,10 @@ async function startAuth() {
       setStatus("pair-status", "Signed in. Enter the iPhone invite code.");
       return;
     }
-    setStatus("auth-status", "Tap Sign in with Apple. The token’s allowed origins must include this page’s origin.");
+    setStatus(
+      "auth-status",
+      `Tap Sign in with Apple. This page is ${location.origin} · ${CONTAINER_ID} · ${ENVIRONMENT}.`
+    );
     container.whenUserSignsIn().then((user) => {
       state.user = user;
       show("pair-screen");
