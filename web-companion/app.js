@@ -1,0 +1,750 @@
+/**
+ * Save4Two web companion sketch.
+ * Talks to the shipping iPhone app's Production public CloudKit database.
+ * Does not modify the iOS app. Live iCloud access is not claimed unless a token works.
+ */
+
+const CONTAINER_ID = "iCloud.com.chrisfleck.ToDo42";
+const ENVIRONMENT = "production";
+const TOKEN_KEY = "save4two.ckApiToken";
+const PAIR_KEY = "save4two.pair";
+
+const CATEGORIES = [
+  { raw: "places", title: "Bed 4 Two", page: 0, color: "var(--places)", icon: "🛏️" },
+  { raw: "fun", title: "Fun 4 Two", page: 0, color: "var(--fun)", icon: "⛵" },
+  { raw: "eats", title: "Table 4 Two", page: 0, color: "var(--eats)", icon: "🍴" },
+  { raw: "projects", title: "Projects 4 Two", page: 1, color: "var(--projects)", icon: "🏠" },
+  { raw: "recipe", title: "Recipe 4 Two", page: 1, color: "var(--recipe)", icon: "🍳" },
+  { raw: "health", title: "Health Tips 4 Two", page: 1, color: "var(--health)", icon: "❤️" },
+  { raw: "vegasTrip", title: "Vegas Trip 4 Two", page: 2, color: "var(--trip)", icon: "✈️" },
+  { raw: "londonTrip", title: "London Trip 4 Two", page: 2, color: "var(--trip)", icon: "✈️" },
+  { raw: "dcTrip", title: "DC Trip 4 Two", page: 2, color: "var(--trip)", icon: "✈️" },
+];
+
+const PAGES = [
+  ["places", "fun", "eats"],
+  ["projects", "recipe", "health"],
+  ["vegasTrip", "londonTrip", "dcTrip"],
+];
+
+const state = {
+  token: "",
+  user: null,
+  pairID: "",
+  inviteCode: "",
+  seat: "deena",
+  hostName: "",
+  guestName: "",
+  categoryTitles: {},
+  items: [],
+  page: 0,
+  category: "places",
+  selected: null,
+  ckReady: false,
+  preview: false,
+};
+
+const $ = (id) => document.getElementById(id);
+
+function show(id) {
+  for (const screen of ["setup-screen", "auth-screen", "pair-screen", "home-screen"]) {
+    $(screen).classList.toggle("hidden", screen !== id);
+  }
+}
+
+function setStatus(id, message, kind = "") {
+  const el = $(id);
+  el.textContent = message || "";
+  el.className = "status" + (kind ? ` ${kind}` : "");
+}
+
+function fieldValue(record, name) {
+  const field = record?.fields?.[name];
+  if (!field) return undefined;
+  return field.value;
+}
+
+function parseCatalog(raw) {
+  const live = [];
+  const deleted = new Set();
+  for (const part of String(raw || "").split(",")) {
+    const token = part.trim();
+    if (!token) continue;
+    if (token.startsWith("x:")) {
+      const id = token.slice(2);
+      if (id) deleted.add(id.toUpperCase());
+      continue;
+    }
+    live.push(token);
+  }
+  return { live, deleted };
+}
+
+function classifyRecord(record) {
+  const name = record.recordName || "";
+  if (/^extra\d?-/.test(name) || name.startsWith("extra-")) return "extraPhoto";
+  if (name.startsWith("item-")) return "listItem";
+  const title = String(fieldValue(record, "title") || "").trim();
+  const sort = Number(fieldValue(record, "sortOrder") ?? 0);
+  if (sort < 0 || !title) return "extraPhoto";
+  return "listItem";
+}
+
+function assetURL(record) {
+  const image = fieldValue(record, "image");
+  if (!image) return "";
+  return image.downloadURL || "";
+}
+
+/** Copy Production-safe fields so a web save cannot drop title/notes/photo. */
+function productionItemFields(record, overlay = {}) {
+  const keys = [
+    "itemID", "pairID", "title", "urlString", "notes", "categoryRaw",
+    "chrisHearted", "deenaHearted", "isDone", "sortOrder",
+    "createdAt", "updatedAt", "lastEditor", "notifyKind",
+  ];
+  const fields = {};
+  for (const key of keys) {
+    const value = overlay[key] !== undefined ? overlay[key] : fieldValue(record, key);
+    if (value === undefined || value === null) continue;
+    if (key === "image") continue;
+    fields[key] = { value };
+  }
+  return fields;
+}
+
+function parseItem(record) {
+  if (classifyRecord(record) !== "listItem") return null;
+  const notify = String(fieldValue(record, "notifyKind") || "").toLowerCase();
+  if (notify === "delete") return null;
+  const id = String(fieldValue(record, "itemID") || "")
+    .replace(/^item-/i, "") || record.recordName.replace(/^item-/i, "");
+  const cats = String(fieldValue(record, "categoryRaw") || "places")
+    .split(",")
+    .map((s) => s.trim())
+    .filter(Boolean);
+  return {
+    id,
+    recordName: record.recordName,
+    title: String(fieldValue(record, "title") || "").trim(),
+    urlString: String(fieldValue(record, "urlString") || "").trim(),
+    notes: String(fieldValue(record, "notes") || ""),
+    categoryRaw: cats[0] || "places",
+    categories: cats.length ? cats : ["places"],
+    chrisHearted: Number(fieldValue(record, "chrisHearted") || 0) !== 0,
+    deenaHearted: Number(fieldValue(record, "deenaHearted") || 0) !== 0,
+    isDone: Number(fieldValue(record, "isDone") || 0) !== 0,
+    sortOrder: Number(fieldValue(record, "sortOrder") ?? 0),
+    createdAt: fieldValue(record, "createdAt") || record.createdAt || 0,
+    updatedAt: fieldValue(record, "updatedAt") || record.modifiedAt || 0,
+    lastEditor: String(fieldValue(record, "lastEditor") || ""),
+    imageURL: assetURL(record),
+    changeTag: record.recordChangeTag,
+  };
+}
+
+function heartCount(item) {
+  return (item.chrisHearted ? 1 : 0) + (item.deenaHearted ? 1 : 0);
+}
+
+function ranked(items) {
+  return [...items].sort((a, b) => {
+    if (a.isDone !== b.isDone) return a.isDone ? 1 : -1;
+    const ha = heartCount(a);
+    const hb = heartCount(b);
+    if (ha !== hb) return hb - ha;
+    const ca = new Date(a.createdAt).getTime();
+    const cb = new Date(b.createdAt).getTime();
+    if (ca !== cb) return cb - ca;
+    return a.id.localeCompare(b.id);
+  });
+}
+
+function categoryTitle(raw) {
+  const custom = state.categoryTitles[raw];
+  if (custom) return custom;
+  return CATEGORIES.find((c) => c.raw === raw)?.title || raw;
+}
+
+function primaryName() {
+  return state.hostName || "Primary";
+}
+
+function partnerName() {
+  return state.guestName || "Partner";
+}
+
+async function loadLocalConfig() {
+  // Optional gitignored file. Probe with a HEAD-less script tag is noisy;
+  // only pull it when the page was started with ?config=1.
+  if (new URLSearchParams(location.search).get("config") !== "1") return;
+  try {
+    const res = await fetch("config.local.js", { cache: "no-store" });
+    if (!res.ok) return;
+    const text = await res.text();
+    const fn = new Function(text);
+    fn();
+  } catch {
+    // Optional file.
+  }
+}
+
+function readToken() {
+  const fromWindow = window.SAVE4TWO_CLOUDKIT?.apiToken?.trim();
+  const fromSession = sessionStorage.getItem(TOKEN_KEY)?.trim();
+  return fromWindow || fromSession || "";
+}
+
+function ck() {
+  const container = window.CloudKit.getDefaultContainer();
+  return {
+    container,
+    db: container.publicCloudDatabase,
+  };
+}
+
+function loadCloudKitScript() {
+  return new Promise((resolve, reject) => {
+    if (window.CloudKit) {
+      resolve();
+      return;
+    }
+    const script = document.createElement("script");
+    script.src = "https://cdn.apple-cloudkit.com/ck/2/cloudkit.js";
+    script.async = true;
+    window.addEventListener("cloudkitloaded", () => resolve(), { once: true });
+    script.onerror = () => reject(new Error("Could not load CloudKit JS from Apple."));
+    document.head.appendChild(script);
+  });
+}
+
+async function configureCloudKit(token) {
+  await loadCloudKitScript();
+  window.CloudKit.configure({
+    containers: [
+      {
+        containerIdentifier: window.SAVE4TWO_CLOUDKIT?.containerIdentifier || CONTAINER_ID,
+        apiTokenAuth: {
+          apiToken: token,
+          persist: true,
+          signInButton: { id: "apple-sign-in-button", theme: "black" },
+          signOutButton: { id: "apple-sign-out-button", theme: "black" },
+        },
+        environment: window.SAVE4TWO_CLOUDKIT?.environment || ENVIRONMENT,
+      },
+    ],
+  });
+  state.ckReady = true;
+}
+
+async function fetchRecords(names) {
+  const { db } = ck();
+  const unique = [...new Set(names.filter(Boolean))];
+  const records = [];
+  for (let i = 0; i < unique.length; i += 40) {
+    const slice = unique.slice(i, i + 40);
+    const response = await db.fetchRecords(slice);
+    const rows = response.records || response || [];
+    for (const row of rows) {
+      if (row && !row.serverErrorCode && row.recordName) records.push(row);
+    }
+  }
+  return records;
+}
+
+async function fetchOne(recordName) {
+  const rows = await fetchRecords([recordName]);
+  if (!rows.length) {
+    throw new Error(`CloudKit has no record named ${recordName}.`);
+  }
+  return rows[0];
+}
+
+function applyCategoryJSON(raw) {
+  if (!raw) return;
+  try {
+    const payload = JSON.parse(raw);
+    state.categoryTitles = payload.titles || {};
+  } catch {
+    state.categoryTitles = {};
+  }
+}
+
+async function openPairByCode(code) {
+  const trimmed = String(code || "").replace(/\D/g, "");
+  if (trimmed.length !== 6) throw new Error("Enter the 6-digit invite code from the iPhone.");
+  const codeRecord = await fetchOne(`code-${trimmed}`);
+  const pairID = fieldValue(codeRecord, "pairID");
+  if (!pairID) throw new Error("That code has no pairID.");
+  await loadPair(pairID, trimmed);
+}
+
+async function loadPair(pairID, inviteCode) {
+  const pair = await fetchOne(`pair-${pairID}`);
+  const catalog = parseCatalog(fieldValue(pair, "itemIDs"));
+  applyCategoryJSON(fieldValue(pair, "categoryTitlesJSON"));
+  const extraDeleted = String(fieldValue(pair, "deletedIDs") || "")
+    .split(",")
+    .map((s) => s.trim().toUpperCase())
+    .filter(Boolean);
+  extraDeleted.forEach((id) => catalog.deleted.add(id));
+
+  const names = catalog.live.map((id) => (id.startsWith("item-") ? id : `item-${id}`));
+  const records = await fetchRecords(names);
+  const items = [];
+  for (const record of records) {
+    const item = parseItem(record);
+    if (!item || catalog.deleted.has(item.id.toUpperCase())) continue;
+    items.push(item);
+  }
+
+  state.pairID = pairID;
+  state.inviteCode = inviteCode || state.inviteCode;
+  state.hostName = String(fieldValue(pair, "hostName") || "").trim();
+  state.guestName = String(fieldValue(pair, "guestName") || "").trim();
+  state.items = items;
+  sessionStorage.setItem(
+    PAIR_KEY,
+    JSON.stringify({
+      pairID,
+      inviteCode: state.inviteCode,
+      seat: state.seat,
+    })
+  );
+}
+
+function renderTabs() {
+  const tabs = $("tabs");
+  tabs.innerHTML = "";
+  for (const raw of PAGES[state.page]) {
+    const btn = document.createElement("button");
+    btn.className = "tab" + (raw === state.category ? " active" : "");
+    btn.type = "button";
+    btn.textContent = categoryTitle(raw);
+    btn.addEventListener("click", () => {
+      state.category = raw;
+      renderHome();
+    });
+    tabs.appendChild(btn);
+  }
+  const dots = $("dots");
+  dots.innerHTML = "";
+  PAGES.forEach((_, index) => {
+    const dot = document.createElement("button");
+    dot.className = "dot" + (index === state.page ? " active" : "");
+    dot.type = "button";
+    dot.setAttribute("aria-label", `Category page ${index + 1}`);
+    dot.addEventListener("click", () => {
+      state.page = index;
+      state.category = PAGES[index][0];
+      renderHome();
+    });
+    dots.appendChild(dot);
+  });
+}
+
+function categoryIcon(raw) {
+  return CATEGORIES.find((c) => c.raw === raw)?.icon || "♡";
+}
+
+function renderList() {
+  const list = $("list");
+  list.innerHTML = "";
+  const rows = ranked(
+    state.items.filter((item) => item.categories.includes(state.category) || item.categoryRaw === state.category)
+  );
+  if (!rows.length) {
+    const empty = document.createElement("div");
+    empty.className = "empty";
+    empty.textContent = "No items on this list yet. Add one, or pull to refresh after the iPhone syncs.";
+    list.appendChild(empty);
+    return;
+  }
+  for (const item of rows) {
+    const btn = document.createElement("button");
+    btn.type = "button";
+    btn.className = "card" + (item.isDone ? " done" : "");
+    const thumb = item.imageURL
+      ? `<img class="thumb" alt="" src="${escapeAttr(item.imageURL)}" />`
+      : `<div class="thumb-fallback" aria-hidden="true">${categoryIcon(item.categoryRaw)}</div>`;
+    btn.innerHTML = `
+      ${thumb}
+      <div class="card-body">
+        <div class="card-title">${escapeHTML(item.title || "Untitled")}</div>
+        ${item.notes ? `<div class="card-notes">${escapeHTML(item.notes)}</div>` : ""}
+      </div>`;
+    btn.addEventListener("click", () => openDetail(item.id));
+    list.appendChild(btn);
+  }
+}
+
+function renderHome() {
+  show("home-screen");
+  const seatLabel = state.seat === "chris" ? "Primary seat" : "Partner seat";
+  $("pair-meta").innerHTML = `${escapeHTML(primaryName())} ♡ ${escapeHTML(partnerName())}<br>${escapeHTML(seatLabel)} · code ${escapeHTML(state.inviteCode || "saved")}`;
+  renderTabs();
+  renderList();
+}
+
+function openDetail(id) {
+  const item = state.items.find((row) => row.id === id);
+  if (!item) return;
+  state.selected = item;
+  const body = $("detail-body");
+  const photo = item.imageURL
+    ? `<img class="hero-photo" alt="" src="${escapeAttr(item.imageURL)}" />`
+    : `<div class="hero-empty">${categoryIcon(item.categoryRaw)}</div>`;
+  const link = item.urlString
+    ? `<a class="link-out" href="${escapeAttr(item.urlString)}" target="_blank" rel="noreferrer">Open link</a>`
+    : "";
+  const notes = item.notes
+    ? `<div class="notes-block"><h3>Notes</h3><p>${escapeHTML(item.notes)}</p></div>`
+    : "";
+  body.innerHTML = `
+    ${photo}
+    <h2 class="detail-title">${escapeHTML(item.title || "Untitled")}</h2>
+    <div class="votes">
+      <button type="button" class="vote ${item.chrisHearted ? "on-heart" : ""}" data-vote="chris">
+        <span class="glyph">${item.chrisHearted ? "♥" : "♡"}</span>
+        <span class="caption">${escapeHTML(primaryName())}</span>
+      </button>
+      <button type="button" class="vote ${item.deenaHearted ? "on-heart" : ""}" data-vote="deena">
+        <span class="glyph">${item.deenaHearted ? "♥" : "♡"}</span>
+        <span class="caption">${escapeHTML(partnerName())}</span>
+      </button>
+      <button type="button" class="vote ${item.isDone ? "on-done" : ""}" data-vote="done">
+        <span class="glyph">${item.isDone ? "●" : "○"}</span>
+        <span class="caption">Done</span>
+      </button>
+    </div>
+    ${link}
+    ${notes}
+    <p class="hint">Hearts write only your seat’s flag, matching the iPhone. If CloudKit rejects the save, the iPhone still owns that row.</p>
+    <p class="status" id="detail-status"></p>
+  `;
+  body.querySelectorAll("[data-vote]").forEach((btn) => {
+    btn.addEventListener("click", () => toggleVote(item, btn.getAttribute("data-vote")));
+  });
+  $("detail-sheet").classList.remove("hidden");
+}
+
+function escapeHTML(value) {
+  return String(value)
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;");
+}
+
+function escapeAttr(value) {
+  return escapeHTML(value);
+}
+
+async function toggleVote(item, kind) {
+  if (kind === "chris" && state.seat !== "chris") {
+    setStatus("detail-status", "This browser is on the partner seat, so it only writes the partner heart — same as the iPhone.", "error");
+    return;
+  }
+  if (kind === "deena" && state.seat !== "deena") {
+    setStatus("detail-status", "This browser is on the primary seat, so it only writes the primary heart.", "error");
+    return;
+  }
+  try {
+    const { db } = ck();
+    const existing = await fetchOne(item.recordName);
+    const overlay = {
+      pairID: state.pairID,
+      updatedAt: Date.now(),
+      lastEditor: state.seat,
+      notifyKind: kind === "done" ? "edit" : "heart",
+    };
+    if (kind === "chris") {
+      item.chrisHearted = !item.chrisHearted;
+      overlay.chrisHearted = item.chrisHearted ? 1 : 0;
+    } else if (kind === "deena") {
+      item.deenaHearted = !item.deenaHearted;
+      overlay.deenaHearted = item.deenaHearted ? 1 : 0;
+    } else {
+      item.isDone = !item.isDone;
+      overlay.isDone = item.isDone ? 1 : 0;
+    }
+    await db.saveRecords({
+      recordName: existing.recordName,
+      recordChangeTag: existing.recordChangeTag,
+      recordType: "TDItem",
+      fields: productionItemFields(existing, overlay),
+    });
+    openDetail(item.id);
+    renderHome();
+    setStatus("detail-status", "Saved to iCloud (if the iPhone is online it should pick this up on the next sync).", "ok");
+  } catch (error) {
+    setStatus("detail-status", friendlyError(error), "error");
+  }
+}
+
+function fillAddCategories() {
+  const select = $("add-category");
+  select.innerHTML = CATEGORIES.map(
+    (cat) => `<option value="${cat.raw}">${escapeHTML(categoryTitle(cat.raw))}</option>`
+  ).join("");
+  select.value = state.category;
+}
+
+function openAdd() {
+  $("add-title").value = "";
+  $("add-url").value = "";
+  $("add-notes").value = "";
+  fillAddCategories();
+  setStatus("add-status", "");
+  $("add-sheet").classList.remove("hidden");
+  $("add-title").focus();
+}
+
+function recordFieldsForNewItem(item) {
+  return {
+    itemID: { value: item.id },
+    pairID: { value: state.pairID },
+    title: { value: item.title },
+    urlString: { value: item.urlString },
+    notes: { value: item.notes },
+    categoryRaw: { value: item.categoryRaw },
+    chrisHearted: { value: 0 },
+    deenaHearted: { value: 0 },
+    isDone: { value: 0 },
+    sortOrder: { value: item.sortOrder },
+    createdAt: { value: item.createdAt },
+    updatedAt: { value: item.createdAt },
+    lastEditor: { value: state.seat },
+    notifyKind: { value: "add" },
+  };
+}
+
+async function registerItemID(itemID) {
+  const { db } = ck();
+  const pair = await fetchOne(`pair-${state.pairID}`);
+  const current = String(fieldValue(pair, "itemIDs") || "");
+  const catalog = parseCatalog(current);
+  if (catalog.live.includes(itemID) || catalog.deleted.has(itemID.toUpperCase())) return;
+  const live = [...catalog.live, itemID].filter(Boolean).sort();
+  const marks = [...catalog.deleted].map((id) => `x:${id}`);
+  const next = [...live, ...marks].join(",");
+  const fields = {};
+  for (const key of ["itemIDs", "hostName", "guestName", "createdAt"]) {
+    const value = key === "itemIDs" ? next : fieldValue(pair, key);
+    if (value === undefined || value === null) continue;
+    fields[key] = { value };
+  }
+  await db.saveRecords({
+    recordName: pair.recordName,
+    recordChangeTag: pair.recordChangeTag,
+    recordType: "TDPair",
+    fields,
+  });
+}
+
+async function saveNewItem() {
+  if (state.preview || !state.ckReady) {
+    setStatus("add-status", "Not connected to iCloud. Add is disabled until Apple ID sign-in works.", "error");
+    return;
+  }
+  const title = $("add-title").value.trim();
+  if (!title) {
+    setStatus("add-status", "Title is required.", "error");
+    return;
+  }
+  const id = crypto.randomUUID().toUpperCase();
+  const now = Date.now();
+  const minSort = state.items
+    .filter((row) => row.categories.includes($("add-category").value))
+    .reduce((min, row) => Math.min(min, row.sortOrder), 0);
+  const item = {
+    id,
+    recordName: `item-${id}`,
+    title,
+    urlString: $("add-url").value.trim(),
+    notes: $("add-notes").value.trim(),
+    categoryRaw: $("add-category").value,
+    categories: [$("add-category").value],
+    chrisHearted: false,
+    deenaHearted: false,
+    isDone: false,
+    sortOrder: minSort - 1,
+    createdAt: now,
+    updatedAt: now,
+    lastEditor: state.seat,
+    imageURL: "",
+  };
+  setStatus("add-status", "Saving to iCloud…");
+  try {
+    const { db } = ck();
+    await db.saveRecords({
+      recordType: "TDItem",
+      recordName: item.recordName,
+      fields: recordFieldsForNewItem(item),
+    });
+    let catalogNote = "";
+    try {
+      await registerItemID(item.id);
+    } catch (error) {
+      catalogNote =
+        " Item row saved; updating the pair catalog was rejected (common if only the host can write TDPair). The iPhone can still see notifyKind=add for a while.";
+      console.warn(error);
+    }
+    state.items.unshift(item);
+    $("add-sheet").classList.add("hidden");
+    state.category = item.categoryRaw;
+    state.page = CATEGORIES.find((c) => c.raw === item.categoryRaw)?.page || 0;
+    renderHome();
+    setStatus("home-status", "Added on iCloud." + catalogNote, "ok");
+  } catch (error) {
+    setStatus("add-status", friendlyError(error), "error");
+  }
+}
+
+function friendlyError(error) {
+  const message = error?.message || error?.ckErrorCode || String(error);
+  if (/ENCOUNTERED_ERROR|AUTH|not authenticated|sign in/i.test(message)) {
+    return "Sign in with Apple ID failed or expired. Check the API token and allowed origin, then try again.";
+  }
+  if (/unknown item|NOT_FOUND|not found/i.test(message)) {
+    return "That record was not in iCloud. Check the invite code, and that this token is on the Production container.";
+  }
+  if (/ACCESS_DENIED|permission|AUTHENTICATE/i.test(message)) {
+    return "CloudKit denied the write. Public records are often creator-only — the iPhone already hits this for some partner edits.";
+  }
+  if (/Could not load CloudKit/i.test(message)) {
+    return message;
+  }
+  return `CloudKit: ${message}`;
+}
+
+async function startAuth() {
+  show("auth-screen");
+  setStatus("auth-status", "Starting Apple ID sign-in…");
+  try {
+    await configureCloudKit(state.token);
+    const { container } = ck();
+    const identity = await container.setUpAuth();
+    if (identity) {
+      state.user = identity;
+      show("pair-screen");
+      setStatus("pair-status", "Signed in. Enter the iPhone invite code.");
+      return;
+    }
+    setStatus("auth-status", "Tap Sign in with Apple. The token’s allowed origins must include this page’s origin.");
+    container.whenUserSignsIn().then((user) => {
+      state.user = user;
+      show("pair-screen");
+      setStatus("pair-status", "Signed in. Enter the iPhone invite code.");
+    });
+    container.whenUserSignsOut().then(() => {
+      state.user = null;
+      show("auth-screen");
+    });
+  } catch (error) {
+    setStatus("auth-status", friendlyError(error), "error");
+  }
+}
+
+function wire() {
+  $("save-token").addEventListener("click", async () => {
+    const token = $("api-token").value.trim();
+    if (!token) {
+      setStatus("setup-status", "Paste the CloudKit web API token Chris creates in the dashboard.", "error");
+      return;
+    }
+    sessionStorage.setItem(TOKEN_KEY, token);
+    state.token = token;
+    await startAuth();
+  });
+  $("change-token").addEventListener("click", () => {
+    sessionStorage.removeItem(TOKEN_KEY);
+    state.token = "";
+    show("setup-screen");
+  });
+  $("open-pair").addEventListener("click", async () => {
+    state.seat = $("seat").value;
+    $("open-pair").disabled = true;
+    setStatus("pair-status", "Looking up the public pair records…");
+    try {
+      await openPairByCode($("pair-code").value);
+      renderHome();
+      setStatus("home-status", `Loaded ${state.items.length} items from the public database. Not a live push subscription.`);
+    } catch (error) {
+      setStatus("pair-status", friendlyError(error), "error");
+    } finally {
+      $("open-pair").disabled = false;
+    }
+  });
+  $("add-btn").addEventListener("click", () => {
+    if (state.preview) {
+      openAdd();
+      setStatus("add-status", "Layout preview — Save will not write to iCloud without a token.", "error");
+      return;
+    }
+    openAdd();
+  });
+  $("add-cancel").addEventListener("click", () => $("add-sheet").classList.add("hidden"));
+  $("add-save").addEventListener("click", saveNewItem);
+  $("detail-back").addEventListener("click", () => $("detail-sheet").classList.add("hidden"));
+  $("refresh-btn").addEventListener("click", async () => {
+    if (state.preview || !state.ckReady) {
+      setStatus("home-status", "Not connected to iCloud. Refresh needs Apple ID sign-in.", "error");
+      return;
+    }
+    setStatus("home-status", "Refreshing from iCloud…");
+    try {
+      await loadPair(state.pairID, state.inviteCode);
+      renderHome();
+      setStatus("home-status", `Loaded ${state.items.length} items.`);
+    } catch (error) {
+      setStatus("home-status", friendlyError(error), "error");
+    }
+  });
+  $("switch-pair").addEventListener("click", () => show("pair-screen"));
+  $("pair-code").addEventListener("input", (event) => {
+    event.target.value = event.target.value.replace(/\D/g, "").slice(0, 6);
+  });
+}
+
+function layoutPreviewRequested() {
+  return new URLSearchParams(location.search).get("preview") === "ui";
+}
+
+function showLayoutPreview() {
+  state.preview = true;
+  state.hostName = "Chris";
+  state.guestName = "Deena";
+  state.inviteCode = "preview";
+  state.items = [];
+  renderHome();
+  setStatus(
+    "home-status",
+    "Layout preview only — this is not iCloud data. Add still requires a CloudKit token and Apple ID."
+  );
+  document.querySelector(".sketch-banner").textContent =
+    "Layout preview · not iCloud · not published";
+}
+
+async function boot() {
+  await loadLocalConfig();
+  wire();
+  fillAddCategories();
+  state.token = readToken();
+  if (layoutPreviewRequested()) {
+    showLayoutPreview();
+    return;
+  }
+  if (state.token) {
+    $("api-token").value = state.token;
+    await startAuth();
+  } else {
+    show("setup-screen");
+    setStatus(
+      "setup-status",
+      "No token yet — that is expected. The layout is the sketch; iCloud stays disconnected until Chris adds a token."
+    );
+  }
+}
+
+boot();

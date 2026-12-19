@@ -28,3 +28,6 @@ Pods/
 .DS_Store
 .AppleDouble
 .LSOverride
+
+# Web companion: CloudKit API token (never commit)
+web-companion/config.local.js
