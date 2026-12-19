@@ -64,6 +64,41 @@ function fieldValue(record, name) {
   return field.value;
 }
 
+function intFlag(value) {
+  if (value === true || value === 1 || value === "1") return true;
+  if (value && typeof value === "object" && "value" in value) {
+    return intFlag(value.value);
+  }
+  const n = Number(value);
+  return Number.isFinite(n) && n !== 0;
+}
+
+function typedField(key, value) {
+  if (value === undefined || value === null) return null;
+  if (value instanceof Date) {
+    return { value: value.getTime(), type: "TIMESTAMP" };
+  }
+  if (["chrisHearted", "deenaHearted", "isDone"].includes(key)) {
+    return { value: intFlag(value) ? 1 : 0, type: "INT64" };
+  }
+  if (key === "sortOrder") {
+    const n = Number(typeof value === "object" && value && "value" in value ? value.value : value);
+    return { value: Number.isFinite(n) ? n : 0, type: "INT64" };
+  }
+  if (["createdAt", "updatedAt"].includes(key)) {
+    const ms = value instanceof Date ? value.getTime() : Number(value);
+    if (Number.isFinite(ms) && ms > 0) return { value: ms, type: "TIMESTAMP" };
+    return null;
+  }
+  return { value: value };
+}
+
+function heartSVG(filled) {
+  const fill = filled ? "#eb4773" : "none";
+  const stroke = filled ? "#eb4773" : "#c4c4cc";
+  return `<svg class="heart-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12.1 21s-6.6-4.35-9.15-8.1C1.2 10.2 1.35 7.05 3.6 5.4 5.55 3.95 8.1 4.35 9.6 6.15L12 8.7l2.4-2.55c1.5-1.8 4.05-2.2 6-0.75 2.25 1.65 2.4 4.8.65 7.5C18.7 16.65 12.1 21 12.1 21z" fill="${fill}" stroke="${stroke}" stroke-width="1.8" stroke-linejoin="round"/></svg>`;
+}
+
 function parseCatalog(raw) {
   const live = [];
   const deleted = new Set();
@@ -108,7 +143,8 @@ function productionItemFields(record, overlay = {}) {
     const value = overlay[key] !== undefined ? overlay[key] : fieldValue(record, key);
     if (value === undefined || value === null) continue;
     if (key === "image") continue;
-    fields[key] = { value };
+    const typed = typedField(key, value);
+    if (typed) fields[key] = typed;
   }
   return fields;
 }
@@ -131,9 +167,9 @@ function parseItem(record) {
     notes: String(fieldValue(record, "notes") || ""),
     categoryRaw: cats[0] || "places",
     categories: cats.length ? cats : ["places"],
-    chrisHearted: Number(fieldValue(record, "chrisHearted") || 0) !== 0,
-    deenaHearted: Number(fieldValue(record, "deenaHearted") || 0) !== 0,
-    isDone: Number(fieldValue(record, "isDone") || 0) !== 0,
+    chrisHearted: intFlag(fieldValue(record, "chrisHearted")),
+    deenaHearted: intFlag(fieldValue(record, "deenaHearted")),
+    isDone: intFlag(fieldValue(record, "isDone")),
     sortOrder: Number(fieldValue(record, "sortOrder") ?? 0),
     createdAt: fieldValue(record, "createdAt") || record.createdAt || 0,
     updatedAt: fieldValue(record, "updatedAt") || record.modifiedAt || 0,
@@ -381,6 +417,10 @@ function renderList() {
       <div class="card-body">
         <div class="card-title">${escapeHTML(item.title || "Untitled")}</div>
         ${item.notes ? `<div class="card-notes">${escapeHTML(item.notes)}</div>` : ""}
+        <div class="card-hearts">
+          <span class="heart-label">${heartSVG(item.chrisHearted)} ${escapeHTML(primaryName())}</span>
+          <span class="heart-label">${heartSVG(item.deenaHearted)} ${escapeHTML(partnerName())}</span>
+        </div>
       </div>`;
     btn.addEventListener("click", () => openDetail(item.id));
     list.appendChild(btn);
@@ -390,7 +430,7 @@ function renderList() {
 function renderHome() {
   show("home-screen");
   const seatLabel = state.seat === "chris" ? "Primary seat" : "Partner seat";
-  $("pair-meta").innerHTML = `${escapeHTML(primaryName())} ♡ ${escapeHTML(partnerName())}<br>${escapeHTML(seatLabel)} · code ${escapeHTML(state.inviteCode || "saved")}`;
+  $("pair-meta").innerHTML = `${escapeHTML(primaryName())} ${heartSVG(true)} ${escapeHTML(partnerName())}<br>${escapeHTML(seatLabel)} · code ${escapeHTML(state.inviteCode || "saved")}`;
   renderTabs();
   renderList();
 }
@@ -414,11 +454,11 @@ function openDetail(id) {
     <h2 class="detail-title">${escapeHTML(item.title || "Untitled")}</h2>
     <div class="votes">
       <button type="button" class="vote ${item.chrisHearted ? "on-heart" : ""}" data-vote="chris">
-        <span class="glyph">${item.chrisHearted ? "♥" : "♡"}</span>
+        <span class="glyph">${heartSVG(item.chrisHearted)}</span>
         <span class="caption">${escapeHTML(primaryName())}</span>
       </button>
       <button type="button" class="vote ${item.deenaHearted ? "on-heart" : ""}" data-vote="deena">
-        <span class="glyph">${item.deenaHearted ? "♥" : "♡"}</span>
+        <span class="glyph">${heartSVG(item.deenaHearted)}</span>
         <span class="caption">${escapeHTML(partnerName())}</span>
       </button>
       <button type="button" class="vote ${item.isDone ? "on-done" : ""}" data-vote="done">
@@ -428,7 +468,7 @@ function openDetail(id) {
     </div>
     ${link}
     ${notes}
-    <p class="hint">Hearts write only your seat’s flag, matching the iPhone. If CloudKit rejects the save, the iPhone still owns that row.</p>
+    <p class="hint">Tap the heart under your name. This tab is the ${state.seat === "chris" ? "primary" : "partner"} seat, so it saves that person’s heart only — same as the iPhone.</p>
     <p class="status" id="detail-status"></p>
   `;
   body.querySelectorAll("[data-vote]").forEach((btn) => {
@@ -449,16 +489,31 @@ function escapeAttr(value) {
   return escapeHTML(value);
 }
 
+async function assertCloudKitSave(response) {
+  const records = response?.records || (Array.isArray(response) ? response : [response]);
+  for (const row of records) {
+    if (!row) continue;
+    if (row.serverErrorCode || row._serverError) {
+      throw row._serverError || new Error(row.serverErrorCode);
+    }
+  }
+  if (response?.hasErrors && response.errors?.length) {
+    throw response.errors[0];
+  }
+}
+
 async function toggleVote(item, kind) {
   if (kind === "chris" && state.seat !== "chris") {
-    setStatus("detail-status", "This browser is on the partner seat, so it only writes the partner heart — same as the iPhone.", "error");
+    setStatus("detail-status", `Tap ${partnerName()}'s heart — this tab is the partner seat.`, "error");
     return;
   }
   if (kind === "deena" && state.seat !== "deena") {
-    setStatus("detail-status", "This browser is on the primary seat, so it only writes the primary heart.", "error");
+    setStatus("detail-status", `Tap ${primaryName()}'s heart — this tab is the primary seat. Use “Switch list” and set I am to Partner to heart as ${partnerName()}.`, "error");
     return;
   }
+  const previous = { chrisHearted: item.chrisHearted, deenaHearted: item.deenaHearted, isDone: item.isDone };
   try {
+    setStatus("detail-status", "Saving heart to iCloud…");
     const { db } = ck();
     const existing = await fetchOne(item.recordName);
     const overlay = {
@@ -477,16 +532,21 @@ async function toggleVote(item, kind) {
       item.isDone = !item.isDone;
       overlay.isDone = item.isDone ? 1 : 0;
     }
-    await db.saveRecords({
+    const response = await db.saveRecords({
       recordName: existing.recordName,
       recordChangeTag: existing.recordChangeTag,
       recordType: "TDItem",
       fields: productionItemFields(existing, overlay),
     });
+    await assertCloudKitSave(response);
     openDetail(item.id);
     renderHome();
-    setStatus("detail-status", "Saved to iCloud (if the iPhone is online it should pick this up on the next sync).", "ok");
+    setStatus("detail-status", "Heart saved to iCloud. Pull to refresh on the iPhone if it doesn’t show yet.", "ok");
   } catch (error) {
+    item.chrisHearted = previous.chrisHearted;
+    item.deenaHearted = previous.deenaHearted;
+    item.isDone = previous.isDone;
+    openDetail(item.id);
     setStatus("detail-status", friendlyError(error), "error");
   }
 }

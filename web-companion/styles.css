@@ -372,10 +372,41 @@ textarea { min-height: 88px; resize: vertical; }
   color: var(--muted);
 }
 
+.card-hearts {
+  display: flex;
+  gap: 14px;
+  margin-top: 8px;
+  align-items: center;
+}
+.heart-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 12px;
+  font-weight: 650;
+  color: var(--muted);
+}
+.heart-icon {
+  width: 16px;
+  height: 16px;
+  display: block;
+  flex: none;
+}
+.pair-meta .heart-icon {
+  width: 14px;
+  height: 14px;
+  display: inline-block;
+  vertical-align: -2px;
+}
 .vote .glyph {
   font-size: 34px;
   line-height: 1;
-  display: block;
+  display: flex;
+  justify-content: center;
+}
+.vote .glyph .heart-icon {
+  width: 34px;
+  height: 34px;
 }
 
 .vote.on-heart .glyph { color: var(--pink); transform: scale(1.08); }
