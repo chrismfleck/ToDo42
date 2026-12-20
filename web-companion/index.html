@@ -4,7 +4,7 @@
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <meta name="referrer" content="no-referrer" />
-  <title>Save 4 Two — web companion (sketch)</title>
+  <title>Save 4 Two</title>
   <link rel="icon" href="assets/app-icon.png" type="image/png" />
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
@@ -13,7 +13,7 @@
 </head>
 <body>
   <div class="app" id="app">
-    <p class="sketch-banner">Sketch for review · not published · iCloud not live-tested</p>
+    <p class="sketch-banner hidden">Sketch for review · not published · iCloud not live-tested</p>
 
     <section id="setup-screen" class="panel">
       <div class="brand-lockup">
@@ -40,15 +40,14 @@
       </div>
       <h1>Sign in with Apple&nbsp;ID</h1>
       <p class="lede">
-        Use the same iCloud account that is signed in on the iPhone, or the partner’s account
-        that already joined the pair. CloudKit JS shows Apple’s button below.
+        Sign in with the Apple ID on this person’s iPhone — yours, or your partner’s.
       </p>
       <div class="auth-row">
         <div id="apple-sign-in-button"></div>
         <div id="apple-sign-out-button"></div>
       </div>
       <p class="status" id="auth-status">Waiting for CloudKit…</p>
-      <button class="btn btn-ghost" id="change-token" type="button">Back to paste token</button>
+      <button class="btn btn-ghost hidden" id="change-token" type="button">Back to paste token</button>
     </section>
 
     <section id="pair-screen" class="panel hidden">

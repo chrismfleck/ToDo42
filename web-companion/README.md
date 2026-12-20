@@ -124,7 +124,7 @@ Then open `http://127.0.0.1:4173/`. Layout-only chrome (empty lists, **not** iCl
 
 ## Config
 
-Optional `config.local.js` (gitignored):
+Copy `config.example.js` to `config.js` (gitignored) and paste the CloudKit web API token. The live site loads `config.js` automatically so visitors only Sign in with Apple. Never commit `config.js`.
 
 ```js
 window.SAVE4TWO_CLOUDKIT = {
@@ -134,4 +134,4 @@ window.SAVE4TWO_CLOUDKIT = {
 };
 ```
 
-Or paste the token on the setup screen (sessionStorage only).
+Emergency fallback: `?setup=1` shows the paste-token screen.

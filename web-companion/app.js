@@ -279,19 +279,27 @@ function partnerName() {
   return state.guestName || "Partner";
 }
 
-async function loadLocalConfig() {
-  // Optional gitignored file. Probe with a HEAD-less script tag is noisy;
-  // only pull it when the page was started with ?config=1.
-  if (new URLSearchParams(location.search).get("config") !== "1") return;
+async function loadConfigFile(name) {
   try {
-    const res = await fetch("config.local.js", { cache: "no-store" });
-    if (!res.ok) return;
+    const res = await fetch(name, { cache: "no-store" });
+    if (!res.ok) return false;
     const text = await res.text();
-    const fn = new Function(text);
-    fn();
+    new Function(text)();
+    return true;
   } catch {
-    // Optional file.
+    return false;
   }
+}
+
+async function loadLocalConfig() {
+  await loadConfigFile("config.js");
+  if (!sanitizeToken(window.SAVE4TWO_CLOUDKIT?.apiToken)) {
+    await loadConfigFile("config.local.js");
+  }
+}
+
+function hasBakedToken() {
+  return Boolean(sanitizeToken(window.SAVE4TWO_CLOUDKIT?.apiToken));
 }
 
 function readToken() {
@@ -925,27 +933,39 @@ function showLayoutPreview() {
     "home-status",
     "Layout preview only — this is not iCloud data. Add still requires a CloudKit token and Apple ID."
   );
-  document.querySelector(".sketch-banner").textContent =
-    "Layout preview · not iCloud · not published";
+  const banner = document.querySelector(".sketch-banner");
+  if (banner) {
+    banner.classList.remove("hidden");
+    banner.textContent = "Layout preview · not iCloud · not published";
+  }
+}
+
+function applyBakedChrome() {
+  document.querySelector(".sketch-banner")?.classList.add("hidden");
+  $("change-token")?.classList.add("hidden");
 }
 
 async function boot() {
   await loadLocalConfig();
   wire();
   fillAddCategories();
+  if (hasBakedToken()) applyBakedChrome();
   state.token = sanitizeToken(readToken());
   if (layoutPreviewRequested()) {
     showLayoutPreview();
     return;
   }
+  if (new URLSearchParams(location.search).get("setup") === "1") {
+    show("setup-screen");
+    return;
+  }
   if (state.token) {
-    $("api-token").value = state.token;
     await startAuth();
   } else {
     show("setup-screen");
     setStatus(
       "setup-status",
-      "No token yet — that is expected. The layout is the sketch; iCloud stays disconnected until Chris adds a token."
+      "Missing config.js with a CloudKit web API token. Copy config.example.js to config.js, paste the token, and deploy again."
     );
   }
 }
