@@ -430,7 +430,7 @@ function renderList() {
 function renderHome() {
   show("home-screen");
   const seatLabel = state.seat === "chris" ? "Primary seat" : "Partner seat";
-  $("pair-meta").innerHTML = `${escapeHTML(primaryName())} ${heartSVG(true)} ${escapeHTML(partnerName())}<br>${escapeHTML(seatLabel)} · code ${escapeHTML(state.inviteCode || "saved")}`;
+  $("pair-meta").innerHTML = `<span class="pair-person">${escapeHTML(primaryName())} ${heartSVG(true)}</span><span class="pair-person">${escapeHTML(partnerName())} ${heartSVG(true)}</span><br>${escapeHTML(seatLabel)} · code ${escapeHTML(state.inviteCode || "saved")}`;
   renderTabs();
   renderList();
 }

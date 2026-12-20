@@ -98,6 +98,18 @@ a { color: var(--blue-2); }
   font-size: 13px;
   margin-bottom: 14px;
 }
+.pair-person {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  margin: 0 10px;
+  color: var(--ink);
+  font-weight: 600;
+}
+.pair-person .heart-icon {
+  width: 14px;
+  height: 14px;
+}
 
 .pair-meta strong { color: var(--ink); font-weight: 600; }
 
@@ -391,12 +403,6 @@ textarea { min-height: 88px; resize: vertical; }
   height: 16px;
   display: block;
   flex: none;
-}
-.pair-meta .heart-icon {
-  width: 14px;
-  height: 14px;
-  display: inline-block;
-  vertical-align: -2px;
 }
 .vote .glyph {
   font-size: 34px;
