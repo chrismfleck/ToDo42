@@ -125,10 +125,78 @@ function classifyRecord(record) {
   return "listItem";
 }
 
-function assetURL(record) {
-  const image = fieldValue(record, "image");
-  if (!image) return "";
-  return image.downloadURL || "";
+function extraSlotFromName(name) {
+  const match = String(name || "").match(/^extra(\d+)?-/i);
+  if (!match) return null;
+  return match[1] ? Number(match[1]) : 1;
+}
+
+function extraRecordNames(itemID) {
+  const names = [];
+  for (const id of new Set([String(itemID), String(itemID).toUpperCase(), String(itemID).toLowerCase()])) {
+    names.push(`extra-${id}`);
+    for (let slot = 2; slot <= 9; slot++) names.push(`extra${slot}-${id}`);
+  }
+  return names;
+}
+
+/** CloudKit asset URLs include a `${f}` filename placeholder and are often fully encoded. */
+function resolveAssetURL(asset, fileName = "photo.jpg") {
+  if (!asset) return "";
+  if (typeof asset === "string") {
+    let url = asset;
+    try {
+      if (/%3A%2F%2F/i.test(url) || /%24%7Bf%7D/i.test(url)) url = decodeURIComponent(url);
+    } catch {
+      // Keep the original string if it is not encoded.
+    }
+    const name = encodeURIComponent(fileName);
+    return url.split("${f}").join(name).replace(/%24%7Bf%7D/gi, name);
+  }
+  if (typeof asset !== "object") return "";
+  const raw = asset.downloadURL || asset.downloadUrl;
+  if (typeof raw === "function") {
+    try {
+      return resolveAssetURL(raw.call(asset), fileName);
+    } catch {
+      return "";
+    }
+  }
+  if (typeof raw === "string" && raw) return resolveAssetURL(raw, fileName);
+  if (asset.value !== undefined) return resolveAssetURL(asset.value, fileName);
+  return "";
+}
+
+function recordAssetURL(record) {
+  const fileName = `${record?.recordName || "photo"}.jpg`;
+  const field = record?.fields?.image;
+  return (
+    resolveAssetURL(field, fileName) ||
+    resolveAssetURL(fieldValue(record, "image"), fileName) ||
+    resolveAssetURL(record?.fields?.image2, fileName) ||
+    resolveAssetURL(fieldValue(record, "image2"), fileName)
+  );
+}
+
+function uniqueURLs(urls) {
+  const seen = new Set();
+  const out = [];
+  for (const url of urls) {
+    if (!url || seen.has(url)) continue;
+    seen.add(url);
+    out.push(url);
+  }
+  return out;
+}
+
+function photoElement(url, className) {
+  const img = document.createElement("img");
+  img.className = className;
+  img.alt = "";
+  img.referrerPolicy = "no-referrer";
+  img.decoding = "async";
+  img.src = url;
+  return img;
 }
 
 /** Copy Production-safe fields so a web save cannot drop title/notes/photo. */
@@ -174,7 +242,8 @@ function parseItem(record) {
     createdAt: fieldValue(record, "createdAt") || record.createdAt || 0,
     updatedAt: fieldValue(record, "updatedAt") || record.modifiedAt || 0,
     lastEditor: String(fieldValue(record, "lastEditor") || ""),
-    imageURL: assetURL(record),
+    imageURL: recordAssetURL(record),
+    extraURLs: [],
     changeTag: record.recordChangeTag,
   };
 }
@@ -409,19 +478,25 @@ function renderList() {
     const btn = document.createElement("button");
     btn.type = "button";
     btn.className = "card" + (item.isDone ? " done" : "");
-    const thumb = item.imageURL
-      ? `<img class="thumb" alt="" src="${escapeAttr(item.imageURL)}" />`
-      : `<div class="thumb-fallback" aria-hidden="true">${categoryIcon(item.categoryRaw)}</div>`;
-    btn.innerHTML = `
-      ${thumb}
-      <div class="card-body">
-        <div class="card-title">${escapeHTML(item.title || "Untitled")}</div>
-        ${item.notes ? `<div class="card-notes">${escapeHTML(item.notes)}</div>` : ""}
-        <div class="card-hearts">
-          <span class="heart-label">${heartSVG(item.chrisHearted)} ${escapeHTML(primaryName())}</span>
-          <span class="heart-label">${heartSVG(item.deenaHearted)} ${escapeHTML(partnerName())}</span>
-        </div>
+    if (item.imageURL) {
+      btn.appendChild(photoElement(item.imageURL, "thumb"));
+    } else {
+      const fallback = document.createElement("div");
+      fallback.className = "thumb-fallback";
+      fallback.setAttribute("aria-hidden", "true");
+      fallback.textContent = categoryIcon(item.categoryRaw);
+      btn.appendChild(fallback);
+    }
+    const body = document.createElement("div");
+    body.className = "card-body";
+    body.innerHTML = `
+      <div class="card-title">${escapeHTML(item.title || "Untitled")}</div>
+      ${item.notes ? `<div class="card-notes">${escapeHTML(item.notes)}</div>` : ""}
+      <div class="card-hearts">
+        <span class="heart-label">${heartSVG(item.chrisHearted)} ${escapeHTML(primaryName())}</span>
+        <span class="heart-label">${heartSVG(item.deenaHearted)} ${escapeHTML(partnerName())}</span>
       </div>`;
+    btn.appendChild(body);
     btn.addEventListener("click", () => openDetail(item.id));
     list.appendChild(btn);
   }
@@ -435,13 +510,23 @@ function renderHome() {
   renderList();
 }
 
-function openDetail(id) {
-  const item = state.items.find((row) => row.id === id);
-  if (!item) return;
-  state.selected = item;
+async function fetchExtraPhotoURLs(itemID) {
+  const records = await fetchRecords(extraRecordNames(itemID));
+  return records
+    .map((record) => ({
+      slot: extraSlotFromName(record.recordName) || 99,
+      url: recordAssetURL(record),
+    }))
+    .filter((row) => row.url)
+    .sort((a, b) => a.slot - b.slot)
+    .map((row) => row.url);
+}
+
+function renderDetail(item) {
   const body = $("detail-body");
-  const photo = item.imageURL
-    ? `<img class="hero-photo" alt="" src="${escapeAttr(item.imageURL)}" />`
+  const photos = uniqueURLs([item.imageURL, ...(item.extraURLs || [])]);
+  const photo = photos.length
+    ? `<div class="hero-gallery" id="detail-photos"></div>`
     : `<div class="hero-empty">${categoryIcon(item.categoryRaw)}</div>`;
   const link = item.urlString
     ? `<a class="link-out" href="${escapeAttr(item.urlString)}" target="_blank" rel="noreferrer">Open link</a>`
@@ -471,10 +556,36 @@ function openDetail(id) {
     <p class="hint">Tap the heart under your name. This tab is the ${state.seat === "chris" ? "primary" : "partner"} seat, so it saves that person’s heart only — same as the iPhone.</p>
     <p class="status" id="detail-status"></p>
   `;
+  const gallery = body.querySelector("#detail-photos");
+  if (gallery) {
+    photos.forEach((url, index) => {
+      gallery.appendChild(photoElement(url, index === 0 ? "hero-photo" : "extra-photo"));
+    });
+  }
   body.querySelectorAll("[data-vote]").forEach((btn) => {
     btn.addEventListener("click", () => toggleVote(item, btn.getAttribute("data-vote")));
   });
+}
+
+async function openDetail(id) {
+  const item = state.items.find((row) => row.id === id);
+  if (!item) return;
+  state.selected = item;
+  renderDetail(item);
   $("detail-sheet").classList.remove("hidden");
+  if (state.preview || !state.ckReady || item.extrasLoaded) return;
+  try {
+    const extras = await fetchExtraPhotoURLs(item.id);
+    item.extraURLs = extras;
+    item.extrasLoaded = true;
+    if (!item.imageURL && extras[0]) {
+      item.imageURL = extras[0];
+      renderList();
+    }
+    if (state.selected?.id === item.id) renderDetail(item);
+  } catch (error) {
+    console.warn("Extra photos", error);
+  }
 }
 
 function escapeHTML(value) {
@@ -642,6 +753,7 @@ async function saveNewItem() {
     updatedAt: now,
     lastEditor: state.seat,
     imageURL: "",
+    extraURLs: [],
   };
   setStatus("add-status", "Saving to iCloud…");
   try {

@@ -10,7 +10,7 @@ Open `index.html` from a local static server (see Preview). Do not deploy this t
 
 - Sign in with Apple ID through CloudKit JS (after a web API token is configured)
 - Open a paired list with the same 6-digit invite code the iPhone uses
-- View items by category, including hearts, notes, links, and the primary photo
+- View items by category, including hearts, notes, links, the primary photo, and extra companion photos
 - Add a text item (title / link / notes / category) using only Production-safe CloudKit fields
 
 It does **not** upload photos, delete items, reorder, pair a new couple, or touch SwiftData.
@@ -79,7 +79,7 @@ Share-from-Safari/Instagram uses the App Group inbox, not CloudKit. The Chrome �
 | | Verdict |
 | --- | --- |
 | Read pair + items after invite code | Likely, if the token’s origin is allowed and public records are readable |
-| Show primary photos | Likely via CloudKit JS asset `downloadURL` |
+| Show primary photos | CloudKit JS `downloadURL`, with `${f}` replaced by a filename and `referrerpolicy=no-referrer` so cvws.icloud-content.com will serve the JPEG |
 | Add a text item | Likely if Authenticated users may create `TDItem` rows (the partner iPhone already does this) |
 | Register the new id on `TDPair.itemIDs` | **Uncertain** — public records are often creator-write-only; iOS has retries for this. The iPhone can still pick up `notifyKind=add` rows by `pairID` for a while even if catalog registration fails |
 | Partner heart on someone else’s item | **Uncertain** — same creator-write rule; iOS already hits `permissionFailure` in some cases |

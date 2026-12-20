@@ -349,11 +349,25 @@ textarea { min-height: 88px; resize: vertical; }
 }
 .sheet-bar button:last-child { text-align: right; }
 
-.hero-photo {
+.hero-gallery {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.hero-photo,
+.extra-photo {
   width: 100%;
-  height: 280px;
   object-fit: cover;
   background: rgba(10, 18, 36, 0.5);
+}
+
+.hero-photo {
+  height: 280px;
+}
+
+.extra-photo {
+  height: 180px;
 }
 
 .hero-empty {
