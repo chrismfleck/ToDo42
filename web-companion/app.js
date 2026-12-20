@@ -526,7 +526,14 @@ function renderDetail(item) {
   const body = $("detail-body");
   const photos = uniqueURLs([item.imageURL, ...(item.extraURLs || [])]);
   const photo = photos.length
-    ? `<div class="hero-gallery" id="detail-photos"></div>`
+    ? `<div class="hero-gallery">
+         <div id="detail-photo-main"></div>
+         <div class="memories-block">
+           <hr class="memories-rule" />
+           <p class="memories-label">Memories</p>
+         </div>
+         <div id="detail-photo-extras"></div>
+       </div>`
     : `<div class="hero-empty">${categoryIcon(item.categoryRaw)}</div>`;
   const link = item.urlString
     ? `<a class="link-out" href="${escapeAttr(item.urlString)}" target="_blank" rel="noreferrer">Open link</a>`
@@ -556,10 +563,14 @@ function renderDetail(item) {
     <p class="hint">Tap the heart under your name. This tab is the ${state.seat === "chris" ? "primary" : "partner"} seat, so it saves that person’s heart only — same as the iPhone.</p>
     <p class="status" id="detail-status"></p>
   `;
-  const gallery = body.querySelector("#detail-photos");
-  if (gallery) {
-    photos.forEach((url, index) => {
-      gallery.appendChild(photoElement(url, index === 0 ? "hero-photo" : "extra-photo"));
+  const main = body.querySelector("#detail-photo-main");
+  const extras = body.querySelector("#detail-photo-extras");
+  if (main && photos[0]) {
+    main.appendChild(photoElement(photos[0], "hero-photo"));
+  }
+  if (extras) {
+    photos.slice(1).forEach((url) => {
+      extras.appendChild(photoElement(url, "extra-photo"));
     });
   }
   body.querySelectorAll("[data-vote]").forEach((btn) => {
