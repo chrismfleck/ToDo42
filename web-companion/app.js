@@ -279,13 +279,32 @@ function partnerName() {
   return state.guestName || "Partner";
 }
 
+function applyConfigText(text) {
+  try {
+    new Function(text)();
+  } catch {
+    const match = String(text || "").match(/apiToken\s*:\s*"([\s\S]*?)"/);
+    if (!match) return false;
+    window.SAVE4TWO_CLOUDKIT = {
+      containerIdentifier: window.SAVE4TWO_CLOUDKIT?.containerIdentifier || CONTAINER_ID,
+      environment: window.SAVE4TWO_CLOUDKIT?.environment || ENVIRONMENT,
+      apiToken: match[1],
+    };
+  }
+  const token = sanitizeToken(window.SAVE4TWO_CLOUDKIT?.apiToken);
+  if (!token || token === "PASTE_WEB_API_TOKEN") {
+    if (window.SAVE4TWO_CLOUDKIT) window.SAVE4TWO_CLOUDKIT.apiToken = "";
+    return false;
+  }
+  window.SAVE4TWO_CLOUDKIT.apiToken = token;
+  return true;
+}
+
 async function loadConfigFile(name) {
   try {
     const res = await fetch(name, { cache: "no-store" });
     if (!res.ok) return false;
-    const text = await res.text();
-    new Function(text)();
-    return true;
+    return applyConfigText(await res.text());
   } catch {
     return false;
   }
