@@ -352,22 +352,19 @@ textarea { min-height: 88px; resize: vertical; }
 .hero-gallery {
   display: flex;
   flex-direction: column;
-  gap: 8px;
+  gap: 14px;
 }
 
 .hero-photo,
 .extra-photo {
+  display: block;
   width: 100%;
-  object-fit: cover;
+  height: auto;
+  max-height: none;
+  object-fit: contain;
+  object-position: center top;
   background: rgba(10, 18, 36, 0.5);
-}
-
-.hero-photo {
-  height: 280px;
-}
-
-.extra-photo {
-  height: 180px;
+  border-radius: 18px;
 }
 
 .hero-empty {
