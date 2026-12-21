@@ -172,9 +172,18 @@ a { color: var(--blue-2); }
   border-radius: var(--radius);
   text-align: left;
   width: 100%;
+  cursor: pointer;
 }
 
 .card.done { opacity: 0.7; }
+
+.photo-link {
+  display: block;
+  flex: none;
+  line-height: 0;
+  text-decoration: none;
+  cursor: pointer;
+}
 
 .thumb {
   width: 76px;
@@ -441,6 +450,7 @@ textarea { min-height: 88px; resize: vertical; }
   font-size: 12px;
   font-weight: 650;
   color: var(--muted);
+  pointer-events: none;
 }
 .heart-icon {
   width: 16px;
@@ -530,6 +540,10 @@ body.public-view .tabs {
 
 body.public-view .tab {
   flex: 1 1 auto;
+}
+
+body.public-view .card-hearts {
+  pointer-events: none;
 }
 
 .hint {

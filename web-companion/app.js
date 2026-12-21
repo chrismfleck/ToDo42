@@ -200,6 +200,43 @@ function photoElement(url, className) {
   return img;
 }
 
+function itemLink(item) {
+  const raw = String(item?.urlString || "").trim();
+  if (!raw) return "";
+  try {
+    const url = new URL(raw, location.href);
+    if (url.protocol !== "http:" && url.protocol !== "https:") return "";
+    return url.href;
+  } catch {
+    return "";
+  }
+}
+
+function wrapPhotoLink(node, item) {
+  const href = itemLink(item);
+  if (!href || !node) return node;
+  const a = document.createElement("a");
+  a.href = href;
+  a.target = "_blank";
+  a.rel = "noopener noreferrer";
+  a.className = "photo-link";
+  a.addEventListener("click", (event) => event.stopPropagation());
+  a.appendChild(node);
+  return a;
+}
+
+function extraPhotosBeyondPrimary(item) {
+  const primary = item.imageURL || "";
+  return uniqueURLs(item.extraURLs || []).filter((url) => url && url !== primary);
+}
+
+function heartLabelsHTML(item) {
+  return `<div class="card-hearts">
+    <span class="heart-label">${heartSVG(item.chrisHearted)} ${escapeHTML(primaryName())}</span>
+    <span class="heart-label">${heartSVG(item.deenaHearted)} ${escapeHTML(partnerName())}</span>
+  </div>`;
+}
+
 /** Copy Production-safe fields so a web save cannot drop title/notes/photo. */
 function productionItemFields(record, overlay = {}) {
   const keys = [
@@ -259,10 +296,13 @@ function ranked(items) {
     const ha = heartCount(a);
     const hb = heartCount(b);
     if (ha !== hb) return hb - ha;
-    const ca = new Date(a.createdAt).getTime();
-    const cb = new Date(b.createdAt).getTime();
+    const sa = Number(a.sortOrder);
+    const sb = Number(b.sortOrder);
+    if (Number.isFinite(sa) && Number.isFinite(sb) && sa !== sb) return sa - sb;
+    const ca = new Date(a.createdAt).getTime() || 0;
+    const cb = new Date(b.createdAt).getTime() || 0;
     if (ca !== cb) return cb - ca;
-    return a.id.localeCompare(b.id);
+    return String(a.id).localeCompare(String(b.id));
   });
 }
 
@@ -623,33 +663,34 @@ function renderList() {
     return;
   }
   for (const item of rows) {
-    const btn = document.createElement("button");
-    btn.type = "button";
-    btn.className = "card" + (item.isDone ? " done" : "");
+    const card = document.createElement("article");
+    card.className = "card" + (item.isDone ? " done" : "");
+    card.tabIndex = 0;
+    card.setAttribute("role", "button");
     if (item.imageURL) {
-      btn.appendChild(photoElement(item.imageURL, "thumb"));
+      card.appendChild(wrapPhotoLink(photoElement(item.imageURL, "thumb"), item));
     } else {
       const fallback = document.createElement("div");
       fallback.className = "thumb-fallback";
       fallback.setAttribute("aria-hidden", "true");
       fallback.textContent = categoryIcon(item.categoryRaw);
-      btn.appendChild(fallback);
+      card.appendChild(fallback);
     }
     const body = document.createElement("div");
     body.className = "card-body";
-    const hearts = state.publicView
-      ? ""
-      : `<div class="card-hearts">
-        <span class="heart-label">${heartSVG(item.chrisHearted)} ${escapeHTML(primaryName())}</span>
-        <span class="heart-label">${heartSVG(item.deenaHearted)} ${escapeHTML(partnerName())}</span>
-      </div>`;
     body.innerHTML = `
       <div class="card-title">${escapeHTML(item.title || "Untitled")}</div>
       ${item.notes ? `<div class="card-notes">${escapeHTML(item.notes)}</div>` : ""}
-      ${hearts}`;
-    btn.appendChild(body);
-    btn.addEventListener("click", () => openDetail(item.id));
-    list.appendChild(btn);
+      ${heartLabelsHTML(item)}`;
+    card.appendChild(body);
+    card.addEventListener("click", () => openDetail(item.id));
+    card.addEventListener("keydown", (event) => {
+      if (event.key === "Enter" || event.key === " ") {
+        event.preventDefault();
+        openDetail(item.id);
+      }
+    });
+    list.appendChild(card);
   }
 }
 
@@ -690,25 +731,29 @@ async function fetchExtraPhotoURLs(itemID) {
 
 function renderDetail(item) {
   const body = $("detail-body");
-  const photos = uniqueURLs([item.imageURL, ...(item.extraURLs || [])]);
-  const photo = photos.length
+  const extrasOnly = extraPhotosBeyondPrimary(item);
+  const primaryURL = item.imageURL || "";
+  const heroURL = primaryURL || extrasOnly[0] || "";
+  const memoryURLs = primaryURL ? extrasOnly : extrasOnly.slice(1);
+  const photo = heroURL
     ? `<div class="hero-gallery">
          <div id="detail-photo-main"></div>
-         <div class="memories-block">
+         ${memoryURLs.length ? `<div class="memories-block">
            <hr class="memories-rule" />
            <p class="memories-label">Memories</p>
          </div>
-         <div id="detail-photo-extras"></div>
+         <div id="detail-photo-extras"></div>` : ""}
        </div>`
     : `<div class="hero-empty">${categoryIcon(item.categoryRaw)}</div>`;
-  const link = item.urlString
-    ? `<a class="link-out" href="${escapeAttr(item.urlString)}" target="_blank" rel="noreferrer">Open link</a>`
+  const href = itemLink(item);
+  const link = href
+    ? `<a class="link-out" href="${escapeAttr(href)}" target="_blank" rel="noopener noreferrer">Open link</a>`
     : "";
   const notes = item.notes
     ? `<div class="notes-block"><h3>Notes</h3><p>${escapeHTML(item.notes)}</p></div>`
     : "";
   const votes = state.publicView
-    ? ""
+    ? heartLabelsHTML(item)
     : `<div class="votes">
       <button type="button" class="vote ${item.chrisHearted ? "on-heart" : ""}" data-vote="chris">
         <span class="glyph">${heartSVG(item.chrisHearted)}</span>
@@ -734,17 +779,19 @@ function renderDetail(item) {
   `;
   const main = body.querySelector("#detail-photo-main");
   const extras = body.querySelector("#detail-photo-extras");
-  if (main && photos[0]) {
-    main.appendChild(photoElement(photos[0], "hero-photo"));
+  if (main && heroURL) {
+    main.appendChild(wrapPhotoLink(photoElement(heroURL, "hero-photo"), item));
   }
   if (extras) {
-    photos.slice(1).forEach((url) => {
-      extras.appendChild(photoElement(url, "extra-photo"));
+    memoryURLs.forEach((url) => {
+      extras.appendChild(wrapPhotoLink(photoElement(url, "extra-photo"), item));
     });
   }
-  body.querySelectorAll("[data-vote]").forEach((btn) => {
-    btn.addEventListener("click", () => toggleVote(item, btn.getAttribute("data-vote")));
-  });
+  if (!state.publicView) {
+    body.querySelectorAll("[data-vote]").forEach((btn) => {
+      btn.addEventListener("click", () => toggleVote(item, btn.getAttribute("data-vote")));
+    });
+  }
 }
 
 async function openDetail(id) {
