@@ -73,6 +73,17 @@
       <div class="auth-row"><div id="apple-sign-out-button-home"></div></div>
     </section>
 
+    <section id="public-error-screen" class="panel hidden">
+      <div class="brand-lockup">
+        <img src="assets/app-icon.png" alt="" />
+        <span>Save 4 Two</span>
+      </div>
+      <h1>Shared list</h1>
+      <p class="lede" id="public-error-lede">This is a read-only shared list. No Apple ID is required.</p>
+      <p class="status error" id="public-error-status"></p>
+      <p class="share-footer">Shared with Save4Two</p>
+    </section>
+
     <section id="home-screen" class="hidden">
       <header class="wordmark-row">
         <img class="wordmark" src="assets/title-wordmark.png" alt="Save 4 Two" />
@@ -83,15 +94,18 @@
           </svg>
         </button>
       </header>
+      <h1 class="public-heading hidden" id="public-heading">Shared Save4Two List</h1>
       <p class="pair-meta" id="pair-meta"></p>
       <div class="tabs" id="tabs"></div>
       <div class="page-dots" id="dots"></div>
       <div class="list" id="list"></div>
       <div class="toolbar">
         <button class="btn btn-ghost" id="refresh-btn" type="button">Refresh</button>
+        <button class="btn btn-ghost hidden" id="copy-public-link" type="button">Copy public view link</button>
         <button class="btn btn-ghost" id="switch-pair" type="button">Switch list</button>
       </div>
       <p class="status" id="home-status"></p>
+      <p class="share-footer hidden" id="share-footer">Shared with Save4Two</p>
     </section>
   </div>
 

@@ -12,6 +12,7 @@ Open `index.html` from a local static server (see Preview). Do not deploy this t
 - Open a paired list with the same 6-digit invite code the iPhone uses
 - View items by category, including hearts, notes, links, the primary photo, and extra companion photos
 - Add a text item (title / link / notes / category) using only Production-safe CloudKit fields
+- **Public read-only view** at `?view=<invite-code>` or `?view=<pairID>` — no Apple ID sign-in; copy the link from the signed-in companion
 
 It does **not** upload photos, delete items, reorder, pair a new couple, or touch SwiftData.
 
@@ -119,6 +120,28 @@ python3 -m http.server 4173 --directory web-companion
 ```
 
 Then open `http://127.0.0.1:4173/`. Layout-only chrome (empty lists, **not** iCloud data): `http://127.0.0.1:4173/?preview=ui`. Do not point DNS or Cloudflare Pages at this folder until Chris approves.
+
+### Public read-only view (`?view=`)
+
+Anyone with the link can open a list **without** Sign in with Apple. The page uses the CloudKit web API token in `config.js` / `config.local.js` to read the **public** database only. Hearts, add, and partner chrome are hidden.
+
+Requires `config.js` (same token as the signed-in companion). Create a **separate pair** in the iPhone app if you want a dedicated shareable subset.
+
+Local URLs (server from repo root as above):
+
+```
+http://127.0.0.1:4173/?view=281089
+http://127.0.0.1:4173/?view=pair-<PAIR_UUID>
+http://127.0.0.1:4173/?view=<PAIR_UUID>
+http://127.0.0.1:4173/?view=281089&title=Our%20Trip
+```
+
+- `view` accepts the 6-digit iPhone invite code (`TDPairCode` → `pairID`), a bare pair UUID, or `pair-<uuid>`.
+- `title` is optional; otherwise the heading is `hostName & guestName` or **Shared Save4Two List**.
+
+From the signed-in companion (no `?view=`), open a list and click **Copy public view link**. That copies `?view=<code>` when the invite code is known, otherwise `?view=<pairID>`.
+
+If the token is missing you get a read-only error, not the paste-token or Apple sign-in screens. If the code/id is unknown: “This shared list was not found.”
 
 ---
 

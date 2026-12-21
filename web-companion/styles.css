@@ -493,6 +493,45 @@ textarea { min-height: 88px; resize: vertical; }
 
 .toolbar .btn { width: auto; margin-top: 0; padding: 8px 14px; font-size: 13px; }
 
+.public-heading {
+  font-family: "Caveat", cursive;
+  font-weight: 700;
+  font-size: 40px;
+  line-height: 1.1;
+  text-align: center;
+  color: #fff;
+  letter-spacing: 0.02em;
+  margin: 4px 0 14px;
+}
+
+.share-footer {
+  text-align: center;
+  font-size: 12px;
+  color: var(--muted);
+  margin-top: 22px;
+  letter-spacing: 0.02em;
+}
+
+body.public-view #add-btn,
+body.public-view #switch-pair,
+body.public-view #copy-public-link,
+body.public-view #add-sheet,
+body.public-view #setup-screen,
+body.public-view #auth-screen,
+body.public-view #pair-screen,
+body.public-view .page-dots {
+  display: none !important;
+}
+
+body.public-view .tabs {
+  display: flex;
+  flex-wrap: wrap;
+}
+
+body.public-view .tab {
+  flex: 1 1 auto;
+}
+
 .hint {
   font-size: 12px;
   color: var(--muted);

@@ -42,13 +42,14 @@ const state = {
   selected: null,
   ckReady: false,
   preview: false,
+  publicView: false,
 };
 
 const $ = (id) => document.getElementById(id);
 
 function show(id) {
-  for (const screen of ["setup-screen", "auth-screen", "pair-screen", "home-screen"]) {
-    $(screen).classList.toggle("hidden", screen !== id);
+  for (const screen of ["setup-screen", "auth-screen", "pair-screen", "public-error-screen", "home-screen"]) {
+    $(screen)?.classList.toggle("hidden", screen !== id);
   }
 }
 
@@ -322,9 +323,9 @@ function hasBakedToken() {
 }
 
 function readToken() {
-  const fromWindow = window.SAVE4TWO_CLOUDKIT?.apiToken?.trim();
-  const fromSession = sessionStorage.getItem(TOKEN_KEY)?.trim();
-  return fromWindow || fromSession || "";
+  const fromWindow = sanitizeToken(window.SAVE4TWO_CLOUDKIT?.apiToken);
+  if (fromWindow && fromWindow !== "PASTE_WEB_API_TOKEN") return fromWindow;
+  return sanitizeToken(sessionStorage.getItem(TOKEN_KEY));
 }
 
 function ck() {
@@ -356,26 +357,79 @@ function sanitizeToken(raw) {
     .replace(/^['"]|['"]$/g, "");
 }
 
-async function configureCloudKit(token) {
+async function configureCloudKit(token, options = {}) {
   await loadCloudKitScript();
   if (state.ckReady && window.CloudKit?.getDefaultContainer) {
     return;
+  }
+  const apiTokenAuth = {
+    apiToken: token,
+    persist: !options.publicView,
+  };
+  if (!options.publicView) {
+    apiTokenAuth.signInButton = { id: "apple-sign-in-button", theme: "black" };
+    apiTokenAuth.signOutButton = { id: "apple-sign-out-button", theme: "black" };
   }
   window.CloudKit.configure({
     containers: [
       {
         containerIdentifier: window.SAVE4TWO_CLOUDKIT?.containerIdentifier || CONTAINER_ID,
-        apiTokenAuth: {
-          apiToken: token,
-          persist: true,
-          signInButton: { id: "apple-sign-in-button", theme: "black" },
-          signOutButton: { id: "apple-sign-out-button", theme: "black" },
-        },
+        apiTokenAuth,
         environment: window.SAVE4TWO_CLOUDKIT?.environment || ENVIRONMENT,
       },
     ],
   });
   state.ckReady = true;
+}
+
+function publicViewParam() {
+  return new URLSearchParams(location.search).get("view");
+}
+
+function publicViewTitleParam() {
+  const title = new URLSearchParams(location.search).get("title");
+  return title ? title.trim() : "";
+}
+
+/** Accept a 6-digit invite code, a bare UUID, or `pair-<uuid>`. */
+function parseViewTarget(raw) {
+  const value = String(raw || "").trim();
+  if (!value) return null;
+  const compact = value.replace(/\s+/g, "");
+  const digits = compact.replace(/\D/g, "");
+  if (/^\d{6}$/.test(compact) || (digits.length === 6 && compact.length <= 8)) {
+    return { kind: "code", code: digits.slice(0, 6) };
+  }
+  const pairID = compact.replace(/^pair-/i, "");
+  return pairID ? { kind: "pair", pairID } : null;
+}
+
+function publicListTitle() {
+  const custom = publicViewTitleParam();
+  if (custom) return custom;
+  if (state.hostName && state.guestName) return `${state.hostName} & ${state.guestName}`;
+  if (state.hostName) return state.hostName;
+  return "Shared Save4Two List";
+}
+
+function publicCategoryRaws() {
+  const present = new Set();
+  for (const item of state.items) {
+    for (const raw of item.categories || []) present.add(raw);
+    if (item.categoryRaw) present.add(item.categoryRaw);
+  }
+  const ordered = PAGES.flat().filter((raw) => present.has(raw));
+  return ordered.length ? ordered : PAGES[0];
+}
+
+function publicViewLink() {
+  const url = new URL(location.href);
+  url.search = "";
+  const view = state.inviteCode || state.pairID;
+  if (view) url.searchParams.set("view", view);
+  const title = publicViewTitleParam();
+  if (title) url.searchParams.set("title", title);
+  return url.toString();
 }
 
 async function fetchRecords(names) {
@@ -401,6 +455,55 @@ async function fetchOne(recordName) {
   return rows[0];
 }
 
+async function performQuery(query) {
+  const { db } = ck();
+  const response = await db.performQuery(query);
+  const rows = response.records || [];
+  return rows.filter((row) => row && !row.serverErrorCode && row.recordName);
+}
+
+async function lookupPairRecord(pairID) {
+  const id = String(pairID || "").replace(/^pair-/i, "").trim();
+  if (!id) throw new Error("Missing list id.");
+  const names = [...new Set([`pair-${id}`, `pair-${id.toUpperCase()}`, `pair-${id.toLowerCase()}`])];
+  const rows = await fetchRecords(names);
+  if (rows.length) return rows[0];
+  try {
+    const queried = await performQuery({
+      recordType: "TDPair",
+      resultsLimit: 1,
+      filterBy: [
+        {
+          comparator: "EQUALS",
+          fieldName: "recordName",
+          fieldValue: { value: `pair-${id}` },
+        },
+      ],
+    });
+    if (queried.length) return queried[0];
+  } catch {
+    // pairID field query is the next fallback.
+  }
+  throw new Error(`No shared list found for ${id}.`);
+}
+
+async function queryItemsByPairID(pairID) {
+  try {
+    return await performQuery({
+      recordType: "TDItem",
+      filterBy: [
+        {
+          comparator: "EQUALS",
+          fieldName: "pairID",
+          fieldValue: { value: pairID },
+        },
+      ],
+    });
+  } catch {
+    return [];
+  }
+}
+
 function applyCategoryJSON(raw) {
   if (!raw) return;
   try {
@@ -421,43 +524,58 @@ async function openPairByCode(code) {
 }
 
 async function loadPair(pairID, inviteCode) {
-  const pair = await fetchOne(`pair-${pairID}`);
+  const id = String(pairID || "").replace(/^pair-/i, "").trim();
+  const pair = await lookupPairRecord(id);
   const catalog = parseCatalog(fieldValue(pair, "itemIDs"));
   applyCategoryJSON(fieldValue(pair, "categoryTitlesJSON"));
   const extraDeleted = String(fieldValue(pair, "deletedIDs") || "")
     .split(",")
     .map((s) => s.trim().toUpperCase())
     .filter(Boolean);
-  extraDeleted.forEach((id) => catalog.deleted.add(id));
+  extraDeleted.forEach((deletedID) => catalog.deleted.add(deletedID));
 
-  const names = catalog.live.map((id) => (id.startsWith("item-") ? id : `item-${id}`));
+  const names = catalog.live.map((itemID) => (itemID.startsWith("item-") ? itemID : `item-${itemID}`));
   const records = await fetchRecords(names);
-  const items = [];
+  const byID = new Map();
   for (const record of records) {
     const item = parseItem(record);
     if (!item || catalog.deleted.has(item.id.toUpperCase())) continue;
-    items.push(item);
+    byID.set(item.id.toUpperCase(), item);
+  }
+  if (!byID.size) {
+    const queried = await queryItemsByPairID(id);
+    for (const record of queried) {
+      const item = parseItem(record);
+      if (!item || catalog.deleted.has(item.id.toUpperCase())) continue;
+      byID.set(item.id.toUpperCase(), item);
+    }
   }
 
-  state.pairID = pairID;
+  state.pairID = id;
   state.inviteCode = inviteCode || state.inviteCode;
   state.hostName = String(fieldValue(pair, "hostName") || "").trim();
   state.guestName = String(fieldValue(pair, "guestName") || "").trim();
-  state.items = items;
-  sessionStorage.setItem(
-    PAIR_KEY,
-    JSON.stringify({
-      pairID,
-      inviteCode: state.inviteCode,
-      seat: state.seat,
-    })
-  );
+  state.items = [...byID.values()];
+  if (!state.publicView) {
+    sessionStorage.setItem(
+      PAIR_KEY,
+      JSON.stringify({
+        pairID: id,
+        inviteCode: state.inviteCode,
+        seat: state.seat,
+      })
+    );
+  }
 }
 
 function renderTabs() {
   const tabs = $("tabs");
   tabs.innerHTML = "";
-  for (const raw of PAGES[state.page]) {
+  const raws = state.publicView ? publicCategoryRaws() : PAGES[state.page];
+  if (state.publicView && !raws.includes(state.category)) {
+    state.category = raws[0];
+  }
+  for (const raw of raws) {
     const btn = document.createElement("button");
     btn.className = "tab" + (raw === state.category ? " active" : "");
     btn.type = "button";
@@ -470,6 +588,7 @@ function renderTabs() {
   }
   const dots = $("dots");
   dots.innerHTML = "";
+  if (state.publicView) return;
   PAGES.forEach((_, index) => {
     const dot = document.createElement("button");
     dot.className = "dot" + (index === state.page ? " active" : "");
@@ -497,7 +616,9 @@ function renderList() {
   if (!rows.length) {
     const empty = document.createElement("div");
     empty.className = "empty";
-    empty.textContent = "No items on this list yet. Add one, or pull to refresh after the iPhone syncs.";
+    empty.textContent = state.publicView
+      ? "This shared list doesn’t have items yet."
+      : "No items on this list yet. Add one, or pull to refresh after the iPhone syncs.";
     list.appendChild(empty);
     return;
   }
@@ -516,13 +637,16 @@ function renderList() {
     }
     const body = document.createElement("div");
     body.className = "card-body";
-    body.innerHTML = `
-      <div class="card-title">${escapeHTML(item.title || "Untitled")}</div>
-      ${item.notes ? `<div class="card-notes">${escapeHTML(item.notes)}</div>` : ""}
-      <div class="card-hearts">
+    const hearts = state.publicView
+      ? ""
+      : `<div class="card-hearts">
         <span class="heart-label">${heartSVG(item.chrisHearted)} ${escapeHTML(primaryName())}</span>
         <span class="heart-label">${heartSVG(item.deenaHearted)} ${escapeHTML(partnerName())}</span>
       </div>`;
+    body.innerHTML = `
+      <div class="card-title">${escapeHTML(item.title || "Untitled")}</div>
+      ${item.notes ? `<div class="card-notes">${escapeHTML(item.notes)}</div>` : ""}
+      ${hearts}`;
     btn.appendChild(body);
     btn.addEventListener("click", () => openDetail(item.id));
     list.appendChild(btn);
@@ -531,8 +655,23 @@ function renderList() {
 
 function renderHome() {
   show("home-screen");
-  const seatLabel = state.seat === "chris" ? "Primary seat" : "Partner seat";
-  $("pair-meta").innerHTML = `<span class="pair-person">${escapeHTML(primaryName())} ${heartSVG(true)}</span><span class="pair-person">${escapeHTML(partnerName())} ${heartSVG(true)}</span><br>${escapeHTML(seatLabel)} · code ${escapeHTML(state.inviteCode || "saved")}`;
+  document.body.classList.toggle("public-view", state.publicView);
+  $("share-footer")?.classList.toggle("hidden", !state.publicView);
+  $("copy-public-link")?.classList.toggle("hidden", state.publicView || !state.pairID);
+  $("add-btn")?.classList.toggle("hidden", state.publicView);
+  $("switch-pair")?.classList.toggle("hidden", state.publicView);
+  if (state.publicView) {
+    const title = publicListTitle();
+    document.title = title;
+    $("public-heading").classList.remove("hidden");
+    $("public-heading").textContent = title;
+    $("pair-meta").textContent = "";
+  } else {
+    document.title = "Save 4 Two";
+    $("public-heading")?.classList.add("hidden");
+    const seatLabel = state.seat === "chris" ? "Primary seat" : "Partner seat";
+    $("pair-meta").innerHTML = `<span class="pair-person">${escapeHTML(primaryName())} ${heartSVG(true)}</span><span class="pair-person">${escapeHTML(partnerName())} ${heartSVG(true)}</span><br>${escapeHTML(seatLabel)} · code ${escapeHTML(state.inviteCode || "saved")}`;
+  }
   renderTabs();
   renderList();
 }
@@ -568,10 +707,9 @@ function renderDetail(item) {
   const notes = item.notes
     ? `<div class="notes-block"><h3>Notes</h3><p>${escapeHTML(item.notes)}</p></div>`
     : "";
-  body.innerHTML = `
-    ${photo}
-    <h2 class="detail-title">${escapeHTML(item.title || "Untitled")}</h2>
-    <div class="votes">
+  const votes = state.publicView
+    ? ""
+    : `<div class="votes">
       <button type="button" class="vote ${item.chrisHearted ? "on-heart" : ""}" data-vote="chris">
         <span class="glyph">${heartSVG(item.chrisHearted)}</span>
         <span class="caption">${escapeHTML(primaryName())}</span>
@@ -585,9 +723,13 @@ function renderDetail(item) {
         <span class="caption">Done</span>
       </button>
     </div>
+    <p class="hint">Tap the heart under your name. This tab is the ${state.seat === "chris" ? "primary" : "partner"} seat, so it saves that person’s heart only — same as the iPhone.</p>`;
+  body.innerHTML = `
+    ${photo}
+    <h2 class="detail-title">${escapeHTML(item.title || "Untitled")}</h2>
+    ${votes}
     ${link}
     ${notes}
-    <p class="hint">Tap the heart under your name. This tab is the ${state.seat === "chris" ? "primary" : "partner"} seat, so it saves that person’s heart only — same as the iPhone.</p>
     <p class="status" id="detail-status"></p>
   `;
   const main = body.querySelector("#detail-photo-main");
@@ -652,6 +794,7 @@ async function assertCloudKitSave(response) {
 }
 
 async function toggleVote(item, kind) {
+  if (state.publicView) return;
   if (kind === "chris" && state.seat !== "chris") {
     setStatus("detail-status", `Tap ${partnerName()}'s heart — this tab is the partner seat.`, "error");
     return;
@@ -709,6 +852,7 @@ function fillAddCategories() {
 }
 
 function openAdd() {
+  if (state.publicView) return;
   $("add-title").value = "";
   $("add-url").value = "";
   $("add-notes").value = "";
@@ -761,6 +905,7 @@ async function registerItemID(itemID) {
 }
 
 async function saveNewItem() {
+  if (state.publicView) return;
   if (state.preview || !state.ckReady) {
     setStatus("add-status", "Not connected to iCloud. Add is disabled until Apple ID sign-in works.", "error");
     return;
@@ -918,6 +1063,18 @@ function wire() {
   $("add-save").addEventListener("click", saveNewItem);
   $("detail-back").addEventListener("click", () => $("detail-sheet").classList.add("hidden"));
   $("refresh-btn").addEventListener("click", async () => {
+    if (state.publicView) {
+      if (!state.ckReady || !state.pairID) return;
+      setStatus("home-status", "Refreshing…");
+      try {
+        await loadPair(state.pairID, state.inviteCode);
+        renderHome();
+        setStatus("home-status", "");
+      } catch (error) {
+        setStatus("home-status", friendlyError(error), "error");
+      }
+      return;
+    }
     if (state.preview || !state.ckReady) {
       setStatus("home-status", "Not connected to iCloud. Refresh needs Apple ID sign-in.", "error");
       return;
@@ -931,10 +1088,97 @@ function wire() {
       setStatus("home-status", friendlyError(error), "error");
     }
   });
-  $("switch-pair").addEventListener("click", () => show("pair-screen"));
+  $("switch-pair").addEventListener("click", () => {
+    if (state.publicView) return;
+    show("pair-screen");
+  });
+  $("copy-public-link").addEventListener("click", async () => {
+    if (!state.pairID) return;
+    const link = publicViewLink();
+    try {
+      await navigator.clipboard.writeText(link);
+      setStatus("home-status", "Public view link copied.", "ok");
+    } catch {
+      setStatus("home-status", `Copy this link: ${link}`, "ok");
+    }
+  });
   $("pair-code").addEventListener("input", (event) => {
     event.target.value = event.target.value.replace(/\D/g, "").slice(0, 6);
   });
+}
+
+function showPublicError(message) {
+  document.body.classList.add("public-view");
+  document.title = publicViewTitleParam() || "Shared Save4Two List";
+  show("public-error-screen");
+  setStatus("public-error-status", message, "error");
+}
+
+async function hydratePublicPhotos() {
+  await Promise.all(
+    state.items.map(async (item) => {
+      if (item.extrasLoaded) return;
+      try {
+        const extras = await fetchExtraPhotoURLs(item.id);
+        item.extraURLs = extras;
+        item.extrasLoaded = true;
+        if (!item.imageURL && extras[0]) item.imageURL = extras[0];
+      } catch {
+        // Primary photo still shows when extras are missing.
+      }
+    })
+  );
+}
+
+async function startPublicView(raw) {
+  state.publicView = true;
+  document.body.classList.add("public-view");
+  applyBakedChrome();
+  const titleHint = publicViewTitleParam();
+  if (titleHint) document.title = titleHint;
+
+  if (!state.token) {
+    showPublicError(
+      "This shared list isn’t available yet: the host still needs a CloudKit web API token in config.js. No Apple ID sign-in is used for public view."
+    );
+    return;
+  }
+
+  const target = parseViewTarget(raw);
+  if (!target) {
+    showPublicError("This shared-list link is missing a list id or 6-digit invite code.");
+    return;
+  }
+
+  try {
+    await configureCloudKit(state.token, { publicView: true });
+    try {
+      await ck().container.setUpAuth();
+    } catch {
+      // Public database reads can proceed without an Apple ID.
+    }
+    if (target.kind === "code") {
+      await openPairByCode(target.code);
+    } else {
+      await loadPair(target.pairID, "");
+    }
+    if (state.publicView && publicCategoryRaws()[0]) {
+      state.category = publicCategoryRaws()[0];
+      state.page = CATEGORIES.find((c) => c.raw === state.category)?.page || 0;
+    }
+    renderHome();
+    setStatus("home-status", "", "");
+    hydratePublicPhotos().then(() => {
+      if (state.publicView) renderHome();
+    });
+  } catch (error) {
+    const message = friendlyError(error);
+    if (/not found|no record|no shared list/i.test(message) || /NOT_FOUND/i.test(String(error?.ckErrorCode || ""))) {
+      showPublicError("This shared list was not found. Check the link, or ask the owner for a new invite code.");
+      return;
+    }
+    showPublicError(message);
+  }
 }
 
 function layoutPreviewRequested() {
@@ -970,6 +1214,10 @@ async function boot() {
   fillAddCategories();
   if (hasBakedToken()) applyBakedChrome();
   state.token = sanitizeToken(readToken());
+  if (publicViewParam()) {
+    await startPublicView(publicViewParam());
+    return;
+  }
   if (layoutPreviewRequested()) {
     showLayoutPreview();
     return;
