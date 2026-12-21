@@ -488,6 +488,13 @@ body.public-view .done-check {
   cursor: default;
 }
 
+.vote:disabled,
+.done-check:disabled {
+  pointer-events: none;
+  opacity: 0.55;
+  cursor: default;
+}
+
 .vote {
   background: transparent;
   border: 0;

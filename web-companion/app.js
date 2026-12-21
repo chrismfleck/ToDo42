@@ -45,7 +45,51 @@ const state = {
   publicView: false,
 };
 
+/** recordName values with a CloudKit write currently in flight. */
+const pendingItemSaves = new Set();
+
 const $ = (id) => document.getElementById(id);
+
+function recordChangeTagOf(record) {
+  if (!record || typeof record !== "object") return "";
+  const tag =
+    record.recordChangeTag ||
+    record.changeTag ||
+    record._recordChangeTag ||
+    (typeof record.getRecordChangeTag === "function" ? record.getRecordChangeTag() : "");
+  return tag ? String(tag) : "";
+}
+
+function rememberChangeTag(record) {
+  const name = record?.recordName;
+  const tag = recordChangeTagOf(record);
+  if (!name || !tag) return;
+  const item = state.items.find((row) => row.recordName === name);
+  if (item) item.changeTag = tag;
+  if (state.selected?.recordName === name) state.selected.changeTag = tag;
+}
+
+function applyServerItemRecord(record) {
+  if (!record?.recordName) return;
+  rememberChangeTag(record);
+  const item = state.items.find((row) => row.recordName === record.recordName);
+  if (!item || !record.fields) return;
+  if (record.fields.chrisHearted !== undefined) {
+    item.chrisHearted = intFlag(fieldValue(record, "chrisHearted"));
+  }
+  if (record.fields.deenaHearted !== undefined) {
+    item.deenaHearted = intFlag(fieldValue(record, "deenaHearted"));
+  }
+  if (record.fields.isDone !== undefined) {
+    item.isDone = intFlag(fieldValue(record, "isDone"));
+  }
+  if (state.selected?.recordName === item.recordName) {
+    state.selected.chrisHearted = item.chrisHearted;
+    state.selected.deenaHearted = item.deenaHearted;
+    state.selected.isDone = item.isDone;
+    state.selected.changeTag = item.changeTag;
+  }
+}
 
 function show(id) {
   for (const screen of ["setup-screen", "auth-screen", "pair-screen", "public-error-screen", "home-screen"]) {
@@ -117,6 +161,7 @@ function attachDoneCheck(parent, item, { labeled = false, fromList = false } = {
   el.setAttribute("aria-pressed", item.isDone ? "true" : "false");
   if (!interactive) el.setAttribute("aria-disabled", "true");
   el.innerHTML = `${doneMarkSVG(item.isDone)}${labeled ? `<span class="caption">Done</span>` : ""}`;
+  if (interactive && pendingItemSaves.has(item.recordName)) el.disabled = true;
   if (interactive) {
     el.addEventListener("click", (event) => {
       event.preventDefault();
@@ -310,7 +355,7 @@ function parseItem(record) {
     lastEditor: String(fieldValue(record, "lastEditor") || ""),
     imageURL: recordAssetURL(record),
     extraURLs: [],
-    changeTag: record.recordChangeTag,
+    changeTag: recordChangeTagOf(record),
   };
 }
 
@@ -509,7 +554,10 @@ async function fetchRecords(names) {
     const response = await db.fetchRecords(slice);
     const rows = response.records || response || [];
     for (const row of rows) {
-      if (row && !row.serverErrorCode && row.recordName) records.push(row);
+      if (row && !row.serverErrorCode && row.recordName) {
+        rememberChangeTag(row);
+        records.push(row);
+      }
     }
   }
   return records;
@@ -527,7 +575,11 @@ async function performQuery(query) {
   const { db } = ck();
   const response = await db.performQuery(query);
   const rows = response.records || [];
-  return rows.filter((row) => row && !row.serverErrorCode && row.recordName);
+  return rows.filter((row) => {
+    if (!row || row.serverErrorCode || !row.recordName) return false;
+    rememberChangeTag(row);
+    return true;
+  });
 }
 
 async function lookupPairRecord(pairID) {
@@ -820,6 +872,7 @@ function renderDetail(item) {
   if (doneSlot) attachDoneCheck(doneSlot, item, { labeled: true, fromList: false });
   if (!state.publicView) {
     body.querySelectorAll("[data-vote]").forEach((btn) => {
+      if (pendingItemSaves.has(item.recordName)) btn.disabled = true;
       btn.addEventListener("click", () => toggleVote(item, btn.getAttribute("data-vote")));
     });
   }
@@ -858,17 +911,120 @@ function escapeAttr(value) {
   return escapeHTML(value);
 }
 
-async function assertCloudKitSave(response) {
-  const records = response?.records || (Array.isArray(response) ? response : [response]);
-  for (const row of records) {
-    if (!row) continue;
-    if (row.serverErrorCode || row._serverError) {
-      throw row._serverError || new Error(row.serverErrorCode);
+function recordsFromResponse(response) {
+  if (!response) return [];
+  if (Array.isArray(response.records)) return response.records;
+  if (Array.isArray(response)) return response;
+  if (response.recordName) return [response];
+  return [];
+}
+
+function isConflictError(error) {
+  if (!error) return false;
+  const code = String(error.ckErrorCode || error.serverErrorCode || error.code || "").toUpperCase();
+  const status = Number(error.status || error.httpStatus || error.statusCode);
+  const text = String(error.reason || error.message || error);
+  return code === "CONFLICT" || status === 409 || /oplock|\bCONFLICT\b/i.test(text);
+}
+
+function serverRecordFromError(error) {
+  const record = error?.serverRecord || error?.redirectedRecord;
+  return record?.recordName ? record : null;
+}
+
+function errorFromCloudKitRow(row) {
+  const inner = row._serverError || row.error;
+  const code = row.serverErrorCode || row.ckErrorCode || inner?.ckErrorCode || inner?.serverErrorCode;
+  const err = inner instanceof Error ? inner : new Error(row.reason || inner?.reason || inner?.message || code || "CloudKit save failed");
+  err.ckErrorCode = code || inner?.ckErrorCode;
+  err.serverErrorCode = code || inner?.serverErrorCode;
+  err.reason = row.reason || inner?.reason || err.message;
+  err.recordName = row.recordName || inner?.recordName;
+  err.serverRecord = row.serverRecord || inner?.serverRecord || serverRecordFromError(inner);
+  return err;
+}
+
+function throwIfCloudKitSaveFailed(response) {
+  for (const row of recordsFromResponse(response)) {
+    if (row && (row.serverErrorCode || row._serverError)) {
+      throw errorFromCloudKitRow(row);
     }
   }
   if (response?.hasErrors && response.errors?.length) {
-    throw response.errors[0];
+    const err = response.errors[0];
+    if (err && !err.ckErrorCode && err.serverErrorCode) err.ckErrorCode = err.serverErrorCode;
+    throw err;
   }
+}
+
+function mutationOverlay(kind, item) {
+  const overlay = {
+    updatedAt: Date.now(),
+    lastEditor: state.seat,
+    notifyKind: kind === "done" ? "edit" : "heart",
+  };
+  if (kind === "chris") overlay.chrisHearted = item.chrisHearted ? 1 : 0;
+  else if (kind === "deena") overlay.deenaHearted = item.deenaHearted ? 1 : 0;
+  else overlay.isDone = item.isDone ? 1 : 0;
+  return overlay;
+}
+
+async function saveTDItemRecord(existing, overlay, fallbackTag) {
+  const { db } = ck();
+  // Prefer the tag this tab last stored from a successful modify. CloudKit JS
+  // lookup can return a cached record whose recordChangeTag is already stale.
+  const tag = fallbackTag || recordChangeTagOf(existing) || "";
+  const payload = {
+    recordName: existing.recordName,
+    recordType: "TDItem",
+    fields: productionItemFields(existing, overlay),
+  };
+  if (tag) payload.recordChangeTag = tag;
+  let response;
+  try {
+    response = await db.saveRecords(payload);
+  } catch (error) {
+    throwIfCloudKitSaveFailed(error);
+    throw error;
+  }
+  throwIfCloudKitSaveFailed(response);
+  const saved = recordsFromResponse(response).find((row) => row && row.recordName && !row.serverErrorCode);
+  if (saved) rememberChangeTag(saved);
+  return saved || existing;
+}
+
+async function modifyTDItem(recordName, overlay, fallbackTag) {
+  const existing = await fetchOne(recordName);
+  try {
+    const saved = await saveTDItemRecord(existing, overlay, fallbackTag || recordChangeTagOf(existing));
+    if (!recordChangeTagOf(saved)) {
+      const confirmed = await fetchOne(recordName);
+      rememberChangeTag(confirmed);
+      return confirmed;
+    }
+    return saved;
+  } catch (error) {
+    if (!isConflictError(error)) throw error;
+    const latest = serverRecordFromError(error) || (await fetchOne(recordName));
+    rememberChangeTag(latest);
+    const retried = await saveTDItemRecord(latest, overlay, recordChangeTagOf(latest));
+    if (!recordChangeTagOf(retried)) {
+      const confirmed = await fetchOne(recordName);
+      rememberChangeTag(confirmed);
+      return confirmed;
+    }
+    return retried;
+  }
+}
+
+function voteBusyMessage(kind) {
+  if (kind === "done") return "Saving done mark to iCloud…";
+  return "Saving heart to iCloud…";
+}
+
+function voteSavedMessage(kind, item) {
+  if (kind === "done") return item.isDone ? "Marked done in iCloud." : "Marked not done in iCloud.";
+  return "Heart saved to iCloud. Pull to refresh on the iPhone if it doesn’t show yet.";
 }
 
 async function toggleVote(item, kind, options = {}) {
@@ -882,55 +1038,37 @@ async function toggleVote(item, kind, options = {}) {
     setStatus("detail-status", `Tap ${primaryName()}'s heart — this tab is the primary seat. Use “Switch list” and set I am to Partner to heart as ${partnerName()}.`, "error");
     return;
   }
+  if (pendingItemSaves.has(item.recordName)) return;
+  pendingItemSaves.add(item.recordName);
   const previous = { chrisHearted: item.chrisHearted, deenaHearted: item.deenaHearted, isDone: item.isDone };
+  if (kind === "chris") item.chrisHearted = !item.chrisHearted;
+  else if (kind === "deena") item.deenaHearted = !item.deenaHearted;
+  else item.isDone = !item.isDone;
+  const overlay = mutationOverlay(kind, item);
+  renderHome();
+  if (!fromList) {
+    openDetail(item.id);
+    setStatus("detail-status", voteBusyMessage(kind));
+  } else {
+    setStatus("home-status", voteBusyMessage(kind));
+  }
   try {
-    setStatus("detail-status", "Saving heart to iCloud…");
-    const { db } = ck();
-    const existing = await fetchOne(item.recordName);
-    const overlay = {
-      pairID: state.pairID,
-      updatedAt: Date.now(),
-      lastEditor: state.seat,
-      notifyKind: kind === "done" ? "edit" : "heart",
-    };
-    if (kind === "chris") {
-      item.chrisHearted = !item.chrisHearted;
-      overlay.chrisHearted = item.chrisHearted ? 1 : 0;
-    } else if (kind === "deena") {
-      item.deenaHearted = !item.deenaHearted;
-      overlay.deenaHearted = item.deenaHearted ? 1 : 0;
-    } else {
-      item.isDone = !item.isDone;
-      overlay.isDone = item.isDone ? 1 : 0;
-    }
-    const response = await db.saveRecords({
-      recordName: existing.recordName,
-      recordChangeTag: existing.recordChangeTag,
-      recordType: "TDItem",
-      fields: productionItemFields(existing, overlay),
-    });
-    await assertCloudKitSave(response);
+    const saved = await modifyTDItem(item.recordName, overlay, item.changeTag);
+    applyServerItemRecord(saved);
+    const live = state.items.find((row) => row.recordName === item.recordName) || item;
+    pendingItemSaves.delete(item.recordName);
     renderHome();
     if (fromList) {
-      setStatus(
-        "home-status",
-        item.isDone ? "Marked done in iCloud." : "Marked not done in iCloud.",
-        "ok"
-      );
+      setStatus("home-status", voteSavedMessage(kind, live), "ok");
       return;
     }
-    openDetail(item.id);
-    setStatus(
-      "detail-status",
-      kind === "done"
-        ? (item.isDone ? "Marked done in iCloud." : "Marked not done in iCloud.")
-        : "Heart saved to iCloud. Pull to refresh on the iPhone if it doesn’t show yet.",
-      "ok"
-    );
+    openDetail(live.id);
+    setStatus("detail-status", voteSavedMessage(kind, live), "ok");
   } catch (error) {
     item.chrisHearted = previous.chrisHearted;
     item.deenaHearted = previous.deenaHearted;
     item.isDone = previous.isDone;
+    pendingItemSaves.delete(item.recordName);
     renderHome();
     if (fromList) {
       setStatus("home-status", friendlyError(error), "error");
@@ -938,6 +1076,8 @@ async function toggleVote(item, kind, options = {}) {
     }
     openDetail(item.id);
     setStatus("detail-status", friendlyError(error), "error");
+  } finally {
+    pendingItemSaves.delete(item.recordName);
   }
 }
 
@@ -1039,11 +1179,14 @@ async function saveNewItem() {
   setStatus("add-status", "Saving to iCloud…");
   try {
     const { db } = ck();
-    await db.saveRecords({
+    const created = await db.saveRecords({
       recordType: "TDItem",
       recordName: item.recordName,
       fields: recordFieldsForNewItem(item),
     });
+    throwIfCloudKitSaveFailed(created);
+    const saved = recordsFromResponse(created).find((row) => row && row.recordName && !row.serverErrorCode);
+    if (saved) item.changeTag = recordChangeTagOf(saved) || item.changeTag;
     let catalogNote = "";
     try {
       await registerItemID(item.id);
@@ -1080,6 +1223,9 @@ function friendlyError(error) {
   }
   if (/ACCESS_DENIED|permission|AUTHENTICATE/i.test(message)) {
     return "CloudKit denied the write. Public records are often creator-only — the iPhone already hits this for some partner edits.";
+  }
+  if (isConflictError(error) || /oplock|CONFLICT/i.test(message)) {
+    return "iCloud had a newer copy of this item. Pull to refresh, then try the heart or Done mark again.";
   }
   if (/Could not load CloudKit/i.test(message)) {
     return message;
