@@ -100,6 +100,34 @@ function heartSVG(filled) {
   return `<svg class="heart-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12.1 21s-6.6-4.35-9.15-8.1C1.2 10.2 1.35 7.05 3.6 5.4 5.55 3.95 8.1 4.35 9.6 6.15L12 8.7l2.4-2.55c1.5-1.8 4.05-2.2 6-0.75 2.25 1.65 2.4 4.8.65 7.5C18.7 16.65 12.1 21 12.1 21z" fill="${fill}" stroke="${stroke}" stroke-width="1.8" stroke-linejoin="round"/></svg>`;
 }
 
+/** Matches iOS DoneCheckButton: checkmark.circle.fill vs circle. */
+function doneMarkSVG(isDone) {
+  if (isDone) {
+    return `<svg class="done-mark" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="10" fill="#7aa2ff"/><path d="M7.2 12.3l3.1 3.2 6.5-6.6" fill="none" stroke="#0b1220" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></svg>`;
+  }
+  return `<svg class="done-mark" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9.1" fill="none" stroke="rgba(196,196,204,0.72)" stroke-width="1.85"/></svg>`;
+}
+
+function attachDoneCheck(parent, item, { labeled = false, fromList = false } = {}) {
+  const interactive = !state.publicView;
+  const el = document.createElement(interactive ? "button" : "div");
+  if (interactive) el.type = "button";
+  el.className = "done-check" + (item.isDone ? " on" : "") + (fromList ? " compact" : "");
+  el.setAttribute("aria-label", "Done");
+  el.setAttribute("aria-pressed", item.isDone ? "true" : "false");
+  if (!interactive) el.setAttribute("aria-disabled", "true");
+  el.innerHTML = `${doneMarkSVG(item.isDone)}${labeled ? `<span class="caption">Done</span>` : ""}`;
+  if (interactive) {
+    el.addEventListener("click", (event) => {
+      event.preventDefault();
+      event.stopPropagation();
+      toggleVote(item, "done", { fromList });
+    });
+  }
+  parent.appendChild(el);
+  return el;
+}
+
 function parseCatalog(raw) {
   const live = [];
   const deleted = new Set();
@@ -683,6 +711,7 @@ function renderList() {
       ${item.notes ? `<div class="card-notes">${escapeHTML(item.notes)}</div>` : ""}
       ${heartLabelsHTML(item)}`;
     card.appendChild(body);
+    attachDoneCheck(card, item, { labeled: false, fromList: true });
     card.addEventListener("click", () => openDetail(item.id));
     card.addEventListener("keydown", (event) => {
       if (event.key === "Enter" || event.key === " ") {
@@ -752,8 +781,11 @@ function renderDetail(item) {
   const notes = item.notes
     ? `<div class="notes-block"><h3>Notes</h3><p>${escapeHTML(item.notes)}</p></div>`
     : "";
+  const hint = state.publicView
+    ? ""
+    : `<p class="hint">Tap the heart under your name. This tab is the ${state.seat === "chris" ? "primary" : "partner"} seat, so it saves that person’s heart only — same as the iPhone.</p>`;
   const votes = state.publicView
-    ? heartLabelsHTML(item)
+    ? `<div class="votes">${heartLabelsHTML(item)}<div id="detail-done"></div></div>`
     : `<div class="votes">
       <button type="button" class="vote ${item.chrisHearted ? "on-heart" : ""}" data-vote="chris">
         <span class="glyph">${heartSVG(item.chrisHearted)}</span>
@@ -763,12 +795,9 @@ function renderDetail(item) {
         <span class="glyph">${heartSVG(item.deenaHearted)}</span>
         <span class="caption">${escapeHTML(partnerName())}</span>
       </button>
-      <button type="button" class="vote ${item.isDone ? "on-done" : ""}" data-vote="done">
-        <span class="glyph">${item.isDone ? "●" : "○"}</span>
-        <span class="caption">Done</span>
-      </button>
+      <div id="detail-done"></div>
     </div>
-    <p class="hint">Tap the heart under your name. This tab is the ${state.seat === "chris" ? "primary" : "partner"} seat, so it saves that person’s heart only — same as the iPhone.</p>`;
+    ${hint}`;
   body.innerHTML = `
     ${photo}
     <h2 class="detail-title">${escapeHTML(item.title || "Untitled")}</h2>
@@ -787,6 +816,8 @@ function renderDetail(item) {
       extras.appendChild(wrapPhotoLink(photoElement(url, "extra-photo"), item));
     });
   }
+  const doneSlot = body.querySelector("#detail-done");
+  if (doneSlot) attachDoneCheck(doneSlot, item, { labeled: true, fromList: false });
   if (!state.publicView) {
     body.querySelectorAll("[data-vote]").forEach((btn) => {
       btn.addEventListener("click", () => toggleVote(item, btn.getAttribute("data-vote")));
@@ -840,8 +871,9 @@ async function assertCloudKitSave(response) {
   }
 }
 
-async function toggleVote(item, kind) {
+async function toggleVote(item, kind, options = {}) {
   if (state.publicView) return;
+  const fromList = Boolean(options.fromList);
   if (kind === "chris" && state.seat !== "chris") {
     setStatus("detail-status", `Tap ${partnerName()}'s heart — this tab is the partner seat.`, "error");
     return;
@@ -878,13 +910,32 @@ async function toggleVote(item, kind) {
       fields: productionItemFields(existing, overlay),
     });
     await assertCloudKitSave(response);
-    openDetail(item.id);
     renderHome();
-    setStatus("detail-status", "Heart saved to iCloud. Pull to refresh on the iPhone if it doesn’t show yet.", "ok");
+    if (fromList) {
+      setStatus(
+        "home-status",
+        item.isDone ? "Marked done in iCloud." : "Marked not done in iCloud.",
+        "ok"
+      );
+      return;
+    }
+    openDetail(item.id);
+    setStatus(
+      "detail-status",
+      kind === "done"
+        ? (item.isDone ? "Marked done in iCloud." : "Marked not done in iCloud.")
+        : "Heart saved to iCloud. Pull to refresh on the iPhone if it doesn’t show yet.",
+      "ok"
+    );
   } catch (error) {
     item.chrisHearted = previous.chrisHearted;
     item.deenaHearted = previous.deenaHearted;
     item.isDone = previous.isDone;
+    renderHome();
+    if (fromList) {
+      setStatus("home-status", friendlyError(error), "error");
+      return;
+    }
     openDetail(item.id);
     setStatus("detail-status", friendlyError(error), "error");
   }
