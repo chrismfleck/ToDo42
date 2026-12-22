@@ -1,0 +1,207 @@
+# Save4Two web companion (sketch)
+
+A **review-only** browser sketch for existing iPhone users. It talks to the same CloudKit container the shipping Save4Two iPhone app uses. It is **not** published, **not** verified live against iCloud, and it does **not** change the iOS app.
+
+Open `index.html` from a local static server (see Preview). Live site is **https://app.save4two.com** (see Redeploy). Leave **https://save4two.com** as the marketing site.
+
+---
+
+## What this sketch does
+
+- Sign in with Apple ID through CloudKit JS (after a web API token is configured)
+- Open a paired list with the same 6-digit invite code the iPhone uses
+- View items by category, including hearts, notes, links, the primary photo, and extra companion photos
+- Add a text item (title / link / notes / category) using only Production-safe CloudKit fields
+- **Public read-only view** at `?view=<invite-code>` or `?view=<pairID>` — no Apple ID sign-in; copy the link from the signed-in companion
+
+It does **not** upload photos, delete items, reorder, pair a new couple, or touch SwiftData.
+
+---
+
+## Storage findings (iPhone app)
+
+`main` in this repo is the original local-only ToDo42 (PRs #1–#9). Existing App Store users are on later **unmerged** branches, currently **1.0.10 (Build 218)** on `cursor/sauerkraut-recipe-category-5503`. That is the data model this sketch targets.
+
+### Local store (SwiftData — not CloudKit-mirrored)
+
+- `ToDo42App.swift` creates `ModelConfiguration(cloudKitDatabase: .none)` so SwiftData stays on the phone.
+- `TodoItem` is the only SwiftData model (`ToDo42/ToDoItem.swift`).
+- Pairing state, names, deleted-item ledger, and desktop-inbox tokens live in `UserDefaults` / App Group `group.com.chrisfleck.ToDo42`. A browser cannot read any of that.
+
+### CloudKit
+
+| | |
+| --- | --- |
+| Container | `iCloud.com.chrisfleck.ToDo42` |
+| Environment | **Production** (entitlements pin this even for Debug) |
+| Database | **Public** only (`container.publicCloudDatabase`) |
+| Private DB | unused |
+| Shared DB | unused (no `CKShare`, no CloudKit Sharing UI) |
+| SwiftData↔CloudKit | **no** — custom sync in `CloudSync.swift` |
+
+Record types and names:
+
+| Type | Record name | Role |
+| --- | --- | --- |
+| `TDPairCode` | `code-<6 digits>` | Invite lookup → `pairID` |
+| `TDPair` | `pair-<uuid>` | Shared catalog: `itemIDs`, `hostName`, `guestName`, `createdAt`. Optional `categoryTitlesJSON`, `deletedIDs` (may be rejected on Production). |
+| `TDItem` | `item-<uuid>` | List row |
+| `TDItem` | `extra-<uuid>` … `extra9-<uuid>` | Extra photos; **not** list rows (`sortOrder` negative, empty title) |
+
+Production-safe `TDItem` fields (from `CloudSync.productionItemKeys`):
+
+`itemID`, `pairID`, `title`, `urlString`, `notes`, `categoryRaw`, `chrisHearted`, `deenaHearted`, `isDone`, `sortOrder`, `createdAt`, `updatedAt`, `lastEditor`, `notifyKind`, `image`
+
+Do **not** write `notifyText` or extra image fields — Production has rejected them.
+
+Sharing is **not** CloudKit Sharing. Two phones pair with a public invite code. Votes are `chrisHearted` / `deenaHearted` on each `TDItem` (seats labeled primary / partner). Catalog membership is the comma-separated `itemIDs` string on `TDPair`; deletes are `x:<uuid>` marks in that string plus a local ledger the browser cannot see.
+
+Photos: primary JPEG as `TDItem.image` (`CKAsset`); extras as companion `TDItem` rows that reuse `image`. Bundled sample assets (`BarnLoft`, etc.) exist only in the iOS catalog.
+
+Share-from-Safari/Instagram uses the App Group inbox, not CloudKit. The Chrome “desktop inbox” (`desktop-api/`, `api.save4two.com`) stores pending URLs in Cloudflare KV — it is **not** the shared list.
+
+### What a browser cannot access
+
+- The on-device SwiftData store
+- App Group share drafts and partner phone number
+- Headshot photos (local only)
+- Push subscriptions / `save4two://` notification deep links
+- Private or shared CloudKit databases (the app does not use them)
+- Sample image assets unless copied into this folder
+
+---
+
+## Same-iCloud web companion: feasibility
+
+**Architecturally yes**, because the iPhone already stores the shared list in the **public** CloudKit database with stable record names. CloudKit JS is built for that: public reads can work with an API token; writes need Apple ID sign-in.
+
+**Not verified live.** This sketch was not signed into iCloud and did not read or write Chris’s Production records.
+
+| | Verdict |
+| --- | --- |
+| Read pair + items after invite code | Likely, if the token’s origin is allowed and public records are readable |
+| Show primary photos | CloudKit JS `downloadURL`, with `${f}` replaced by a filename and `referrerpolicy=no-referrer` so cvws.icloud-content.com will serve the JPEG |
+| Add a text item | Likely if Authenticated users may create `TDItem` rows (the partner iPhone already does this) |
+| Register the new id on `TDPair.itemIDs` | **Uncertain** — public records are often creator-write-only; iOS has retries for this. The iPhone can still pick up `notifyKind=add` rows by `pairID` for a while even if catalog registration fails |
+| Partner heart on someone else’s item | **Uncertain** — same creator-write rule; iOS already hits `permissionFailure` in some cases |
+| Extra photos, deletes, reorder | Out of scope (easy to corrupt the iPhone’s tombstone / catalog protocol) |
+| Sign in without a web API token | No |
+
+Apple steps Chris must do in [CloudKit Dashboard](https://icloud.developer.apple.com/) before this can talk to real lists:
+
+1. Container `iCloud.com.chrisfleck.ToDo42` → **Schema** → Production has `TDPair`, `TDPairCode`, `TDItem` (already used by the iPhone).
+2. **API Access** → create a **web API token** for this container.
+3. Restrict the token to **allowed origins** (for local review: `http://127.0.0.1:4173` and `http://localhost:4173`; later a real HTTPS origin).
+4. Leave the environment as **Production** to match the iPhone entitlements.
+5. Confirm security roles: Authenticated should at least **read** public `TDPair` / `TDItem` / `TDPairCode`. Write of `TDItem` (and ideally `TDPair.itemIDs`) must match whatever already allows the partner iPhone to add items.
+6. Paste the token only into the companion’s setup field or `config.local.js` (gitignored). Never commit it.
+
+Invite codes are 6 digits in the **public** database. Treat the API token like a secret and origin-lock it.
+
+---
+
+## What already existed
+
+| Work | Where | Reuse |
+| --- | --- | --- |
+| Marketing site | `website/` on `cursor/website-cloudflare-deploy-folder-47ed` and later app branches; live at save4two.com | Look: Caveat wordmark, DM Sans, dark canvas, brand blue. Copied app icon / wordmark / balcony photo |
+| Cloudflare website PR | [#39](https://github.com/chrismfleck/ToDo42/pull/39) merged; privacy page [#32](https://github.com/chrismfleck/ToDo42/pull/32) | Branding only |
+| Desktop inbox | `desktop-api/`, `desktop-extension/chrome/`, `docs/desktop-inbox.md` | One-way URL drop to the phone via KV. **Not** list sync. Not used here |
+| Desktop task prototype | `cursor/narrow-desktop-column-d019`, `cursor/iphone-phase1-prototype-e23c` (PRs #47, #48) | Separate Cloudflare D1 task lists (P / AX / TG / B). **Disconnected from Save4Two iCloud.** Not reused |
+
+---
+
+## Preview (not public)
+
+From the repo root:
+
+```bash
+python3 -m http.server 4173 --directory web-companion
+```
+
+Then open `http://127.0.0.1:4173/`. Layout-only chrome (empty lists, **not** iCloud data): `http://127.0.0.1:4173/?preview=ui`.
+
+### Public read-only view (`?view=`)
+
+Anyone with the link can open a list **without** Sign in with Apple. The page uses the CloudKit web API token in `config.js` / `config.local.js` to read the **public** database only. Hearts, add, and partner chrome are hidden.
+
+Requires `config.js` (same token as the signed-in companion). Create a **separate pair** in the iPhone app if you want a dedicated shareable subset.
+
+Local URLs (server from repo root as above):
+
+```
+http://127.0.0.1:4173/?view=281089
+http://127.0.0.1:4173/?view=pair-<PAIR_UUID>
+http://127.0.0.1:4173/?view=<PAIR_UUID>
+http://127.0.0.1:4173/?view=281089&title=Our%20Trip
+```
+
+- `view` accepts the 6-digit iPhone invite code (`TDPairCode` → `pairID`), a bare pair UUID, or `pair-<uuid>`.
+- `title` is optional; otherwise the heading is `hostName & guestName` or **Shared Save4Two List**.
+
+From the signed-in companion (no `?view=`), open a list and click **Copy public view link**. That copies `?view=<code>` when the invite code is known, otherwise `?view=<pairID>`.
+
+If the token is missing you get a read-only error, not the paste-token or Apple sign-in screens. If the code/id is unknown: “This shared list was not found.”
+
+---
+
+## Config
+
+Copy `config.example.js` to `config.js` (gitignored) and paste the CloudKit web API token. The live site loads `config.js` automatically so visitors only Sign in with Apple. Never commit `config.js`.
+
+```js
+window.SAVE4TWO_CLOUDKIT = {
+  containerIdentifier: "iCloud.com.chrisfleck.ToDo42",
+  environment: "production",
+  apiToken: "PASTE_TOKEN"
+};
+```
+
+Emergency fallback: `?setup=1` shows the paste-token screen.
+
+---
+
+## Redeploy to app.save4two.com
+
+Use this after every `web-companion/` fix. Do **not** create a new Cloudflare project. Do **not** upload to the marketing site at save4two.com.
+
+| | |
+| --- | --- |
+| Live URL | https://app.save4two.com |
+| Cloudflare project | **delicate-poetry-5019** |
+| Zip must include | `index.html`, `app.js`, `styles.css`, **`config.js`**, `assets/` |
+
+**1. Pull**
+
+```bash
+cd /Users/chris/ToDo42
+git pull
+```
+
+**2. Confirm the token file is still on this Mac**
+
+```bash
+cd /Users/chris/ToDo42/web-companion
+ls config.js
+```
+
+You should see `config.js`. Recreate it only if that file is missing (`cp config.example.js config.js`, paste the CloudKit web API token on one line, save). Never commit `config.js`.
+
+**3. Zip**
+
+```bash
+cd /Users/chris/ToDo42/web-companion
+zip -r ~/Desktop/save4two-web.zip index.html app.js styles.css config.js assets
+```
+
+**4. Replace the live site**
+
+1. [Cloudflare dashboard](https://dash.cloudflare.com/) → **Workers & Pages**
+2. Open **delicate-poetry-5019**
+3. Top right: **New deployment**
+4. Upload **save4two-web.zip** from the Desktop
+5. Deploy
+
+**5. Check**
+
+Private window → https://app.save4two.com → hard-refresh.

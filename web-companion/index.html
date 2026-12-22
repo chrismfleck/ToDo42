@@ -1,0 +1,145 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <meta name="referrer" content="no-referrer" />
+  <title>Save 4 Two</title>
+  <link rel="icon" href="assets/app-icon.png" type="image/png" />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Caveat:wght@600;700&family=DM+Sans:opsz,wght@9..40,400;9..40,500;9..40,600;9..40,700&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+  <div class="app" id="app">
+    <p class="sketch-banner hidden">Sketch for review · not published · iCloud not live-tested</p>
+
+    <section id="setup-screen" class="panel">
+      <div class="brand-lockup">
+        <img src="assets/app-icon.png" alt="" />
+        <span>Save 4 Two</span>
+      </div>
+      <h1>Web companion</h1>
+      <p class="lede">
+        For existing iPhone users. This page reads the same Production CloudKit
+        container the app uses (<code>iCloud.com.chrisfleck.ToDo42</code>, public database).
+        Chris must add a web API token in CloudKit Dashboard before Apple ID sign-in works.
+      </p>
+      <label class="field" for="api-token">CloudKit web API token</label>
+      <input id="api-token" type="text" autocomplete="off" spellcheck="false" placeholder="Paste token from CloudKit Dashboard" />
+      <p class="hint">Paste the long token from Tokens &amp; Keys → API Access into this box, then Continue. Stored only in this browser tab. This page’s origin is shown after Continue; CloudKit must allow it (or Any Domain).</p>
+      <button class="btn btn-primary" id="save-token" type="button">Continue</button>
+      <p class="status" id="setup-status"></p>
+    </section>
+
+    <section id="auth-screen" class="panel hidden">
+      <div class="brand-lockup">
+        <img src="assets/app-icon.png" alt="" />
+        <span>Save 4 Two</span>
+      </div>
+      <h1>Sign in with Apple&nbsp;ID</h1>
+      <p class="lede">
+        Sign in with the Apple ID on this person’s iPhone — yours, or your partner’s.
+      </p>
+      <div class="auth-row">
+        <div id="apple-sign-in-button"></div>
+        <div id="apple-sign-out-button"></div>
+      </div>
+      <p class="status" id="auth-status">Waiting for CloudKit…</p>
+      <button class="btn btn-ghost hidden" id="change-token" type="button">Back to paste token</button>
+    </section>
+
+    <section id="pair-screen" class="panel hidden">
+      <div class="brand-lockup">
+        <img src="assets/app-icon.png" alt="" />
+        <span>Save 4 Two</span>
+      </div>
+      <h1>Open a paired list</h1>
+      <p class="lede">
+        Enter the 6-digit invite code from Pair on the iPhone. That looks up
+        <code>TDPairCode</code> then <code>TDPair</code> in the public database — the same
+        path the partner phone uses.
+      </p>
+      <label class="field" for="pair-code">Invite code</label>
+      <input id="pair-code" type="text" inputmode="numeric" maxlength="6" placeholder="000000" />
+      <label class="field" for="seat">I am</label>
+      <select id="seat">
+        <option value="deena">Partner (joined with a code)</option>
+        <option value="chris">Primary (created the invite)</option>
+      </select>
+      <button class="btn btn-primary" id="open-pair" type="button">Open list</button>
+      <p class="status" id="pair-status"></p>
+      <div class="auth-row"><div id="apple-sign-out-button-home"></div></div>
+    </section>
+
+    <section id="public-error-screen" class="panel hidden">
+      <div class="brand-lockup">
+        <img src="assets/app-icon.png" alt="" />
+        <span>Save 4 Two</span>
+      </div>
+      <h1>Shared list</h1>
+      <p class="lede" id="public-error-lede">This is a read-only shared list. No Apple ID is required.</p>
+      <p class="status error" id="public-error-status"></p>
+      <p class="share-footer">Shared with Save4Two</p>
+    </section>
+
+    <section id="home-screen" class="hidden">
+      <header class="wordmark-row">
+        <img class="wordmark" src="assets/title-wordmark.png" alt="Save 4 Two" />
+        <button class="icon-btn" id="add-btn" type="button" aria-label="Add item">
+          <svg viewBox="0 0 32 32" fill="none" aria-hidden="true">
+            <circle cx="16" cy="16" r="14" stroke="currentColor" stroke-width="2.2" />
+            <path d="M16 10v12M10 16h12" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" />
+          </svg>
+        </button>
+      </header>
+      <h1 class="public-heading hidden" id="public-heading">Shared Save4Two List</h1>
+      <p class="pair-meta" id="pair-meta"></p>
+      <div class="tabs" id="tabs"></div>
+      <div class="page-dots" id="dots"></div>
+      <div class="list" id="list"></div>
+      <div class="toolbar">
+        <button class="btn btn-ghost" id="refresh-btn" type="button">Refresh</button>
+        <button class="btn btn-ghost hidden" id="copy-public-link" type="button">Copy public view link</button>
+        <button class="btn btn-ghost" id="switch-pair" type="button">Switch list</button>
+      </div>
+      <p class="status" id="home-status"></p>
+      <p class="share-footer hidden" id="share-footer">Shared with Save4Two</p>
+    </section>
+  </div>
+
+  <div id="detail-sheet" class="sheet hidden" role="dialog" aria-modal="true">
+    <div class="sheet-card">
+      <div class="sheet-bar">
+        <button type="button" id="detail-back">‹ Back</button>
+        <span></span>
+      </div>
+      <div id="detail-body"></div>
+    </div>
+  </div>
+
+  <div id="add-sheet" class="sheet hidden" role="dialog" aria-modal="true">
+    <div class="sheet-card">
+      <div class="sheet-bar">
+        <button type="button" id="add-cancel">Cancel</button>
+        <button type="button" id="add-save">Save</button>
+      </div>
+      <h2 class="detail-title">Add item</h2>
+      <label class="field" for="add-title">Title</label>
+      <input id="add-title" type="text" maxlength="200" />
+      <label class="field" for="add-url">Link</label>
+      <input id="add-url" type="url" placeholder="https://" />
+      <label class="field" for="add-notes">Notes</label>
+      <textarea id="add-notes" maxlength="4000"></textarea>
+      <label class="field" for="add-category">Category</label>
+      <select id="add-category"></select>
+      <p class="hint">Writes a <code>TDItem</code> with Production-safe fields only. Photos are not uploaded in this sketch.</p>
+      <p class="status" id="add-status"></p>
+    </div>
+  </div>
+
+  <script src="config.example.js"></script>
+  <script src="app.js" type="module"></script>
+</body>
+</html>
