@@ -1008,10 +1008,10 @@ final class CloudSync {
         await enqueue {
             do {
                 if notifyKind == "heart" {
-                    // Heart-only: skip photo companions and the public clone.
-                    // Fetching a missing clone / writing optional schema fields
-                    // trips CloudKit error-rate mitigation, which then drops hearts.
                     try await self.saveHeart(item)
+                    if item.isPublic {
+                        await self.mirrorPublicHearts(item)
+                    }
                     PairSession.shared.statusMessage = ""
                     return
                 }
@@ -2941,6 +2941,25 @@ final class CloudSync {
             ).uuidString
         }
         PairSession.shared.noteLocalEdit(item, kind: "edit")
+    }
+
+    /// Copy heart / Done onto an existing public clone so the web `?view=` page
+    /// updates. Does not create records or write optional schema fields.
+    private func mirrorPublicHearts(_ item: TodoItem) async {
+        guard let privateID = PairSession.shared.pairID else { return }
+        let publicID = PublicPairIdentity.pairID(for: privateID)
+        let cloneID = PublicPairIdentity.cloneItemID(original: item.id, privatePairID: privateID)
+        let recordID = CKRecord.ID(recordName: "item-\(cloneID.uuidString)")
+        guard let record = try? await database.record(for: recordID) else { return }
+        let remotePair = (record["pairID"] as? String ?? "")
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        if !remotePair.isEmpty, remotePair != publicID { return }
+        record["chrisHearted"] = item.chrisHearted ? 1 : 0
+        record["deenaHearted"] = item.deenaHearted ? 1 : 0
+        record["isDone"] = item.isDone ? 1 : 0
+        record["updatedAt"] = item.updatedAt ?? Date()
+        record["lastEditor"] = item.lastEditor
+        try? await saveOverwriting(record)
     }
 
     private func syncPublicMirror(for item: TodoItem, heartsOnly: Bool) async {
