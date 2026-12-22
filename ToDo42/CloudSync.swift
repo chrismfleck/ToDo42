@@ -822,6 +822,9 @@ final class CloudSync {
             } catch {
                 PairSession.shared.statusMessage = Self.friendlyMessage(error)
             }
+            if PublicPairIdentity.hasBootstrappedPublicPair(for: pairID) {
+                await self.copyPublicPairNames(toPairID: PublicPairIdentity.pairID(for: pairID))
+            }
         }
     }
 
@@ -2994,17 +2997,29 @@ final class CloudSync {
             let created = CKRecord(recordType: "TDPair", recordID: pairRecordID)
             created["itemIDs"] = ""
             created["createdAt"] = Date()
-            created["hostName"] = PairSession.shared.trimmedMyName.isEmpty
-                ? "Public list"
-                : PairSession.shared.trimmedMyName
-            created["guestName"] = PairSession.shared.trimmedPartnerName
+            created["hostName"] = PairSession.shared.hostName
+            created["guestName"] = PairSession.shared.guestName
             try await saveOverwriting(created)
         }
         let code = try await resolvePublicInviteCode(privatePairID: privatePairID, publicPairID: publicID)
         PublicPairIdentity.storeInviteCode(code, for: privatePairID)
         PublicPairIdentity.markBootstrappedPublicPair(for: privatePairID)
+        await copyPublicPairNames(toPairID: publicID)
         await copyCategoryTitles(toPairID: publicID)
         return (publicID, code)
+    }
+
+    /// Web subtitle reads public-pair hostName / guestName. Copy the Add names
+    /// fields onto an already-created public pair (create only ran once).
+    private func copyPublicPairNames(toPairID pairID: String) async {
+        let host = PairSession.shared.hostName
+        let guest = PairSession.shared.guestName
+        guard !host.isEmpty || !guest.isEmpty else { return }
+        let recordID = CKRecord.ID(recordName: "pair-\(pairID)")
+        guard let record = try? await database.record(for: recordID) else { return }
+        if !host.isEmpty { record["hostName"] = host }
+        if !guest.isEmpty { record["guestName"] = guest }
+        try? await saveOverwriting(record)
     }
 
     /// Web `?view=` reads this pair. Renamed tabs (a “new category”) live in
@@ -3102,6 +3117,7 @@ final class CloudSync {
         // One catalog write for every public clone. Per-item register can lag
         // or fail; the web `?view=` page only lists ids in pair.itemIDs.
         try? await registerPublicCatalog(cloneIDs, onPairID: publicID)
+        await copyPublicPairNames(toPairID: publicID)
         await copyCategoryTitles(toPairID: publicID)
     }
 
