@@ -837,6 +837,9 @@ final class CloudSync {
             } catch {
                 // Production schema may not have this field yet. Names still stay on the phone.
             }
+            if PublicPairIdentity.hasBootstrappedPublicPair(for: pairID) {
+                await self.copyCategoryTitles(toPairID: PublicPairIdentity.pairID(for: pairID))
+            }
         }
     }
 
@@ -3000,7 +3003,30 @@ final class CloudSync {
         let code = try await resolvePublicInviteCode(privatePairID: privatePairID, publicPairID: publicID)
         PublicPairIdentity.storeInviteCode(code, for: privatePairID)
         PublicPairIdentity.markBootstrappedPublicPair(for: privatePairID)
+        await copyCategoryTitles(toPairID: publicID)
         return (publicID, code)
+    }
+
+    /// Web `?view=` reads this pair. Renamed tabs (a “new category”) live in
+    /// `categoryTitlesJSON` on the private pair only unless we copy them here.
+    private func copyCategoryTitles(toPairID pairID: String) async {
+        let json = CategoryNames.shared.payloadJSON()
+        guard !json.isEmpty else { return }
+        let recordID = CKRecord.ID(recordName: "pair-\(pairID)")
+        guard let record = try? await database.record(for: recordID) else { return }
+        record[CategoryNames.cloudField] = json
+        do {
+            let outcome = try await database.modifyRecords(
+                saving: [record],
+                deleting: [],
+                savePolicy: .changedKeys
+            )
+            if case .failure? = outcome.saveResults[record.recordID] {
+                return
+            }
+        } catch {
+            // Production may reject the optional titles field.
+        }
     }
 
     private func resolvePublicInviteCode(privatePairID: String, publicPairID: String) async throws -> String {
@@ -3060,8 +3086,10 @@ final class CloudSync {
         } else {
             catalog = []
         }
+        var cloneIDs: [String] = []
         for item in items {
             let cloneID = PublicPairIdentity.cloneItemID(original: item.id, privatePairID: privatePairID)
+            cloneIDs.append(cloneID.uuidString)
             let listed = catalog.contains(cloneID.uuidString.uppercased())
             do {
                 // Text + catalog only on Pair open. Re-uploading every photo
@@ -3071,6 +3099,10 @@ final class CloudSync {
                 PairSession.shared.statusMessage = Self.friendlyMessage(error)
             }
         }
+        // One catalog write for every public clone. Per-item register can lag
+        // or fail; the web `?view=` page only lists ids in pair.itemIDs.
+        try? await registerPublicCatalog(cloneIDs, onPairID: publicID)
+        await copyCategoryTitles(toPairID: publicID)
     }
 
     private func pushPublicClone(_ item: TodoItem, heartsOnly: Bool = false, includePhotos: Bool = true) async throws {
@@ -3195,7 +3227,18 @@ final class CloudSync {
             let recordID = CKRecord.ID(recordName: "pair-\(pairID)")
             guard let record = try? await database.record(for: recordID) else { throw error }
             record["itemIDs"] = CloudKitValues.mergedItemIDs(record["itemIDs"] as? String, allowed)
-            try await saveOverwriting(record)
+            do {
+                try await saveOverwriting(record)
+            } catch {
+                let outcome = try await database.modifyRecords(
+                    saving: [record],
+                    deleting: [],
+                    savePolicy: .allKeys
+                )
+                if case .failure(let saveError)? = outcome.saveResults[record.recordID] {
+                    throw saveError
+                }
+            }
         }
     }
 
