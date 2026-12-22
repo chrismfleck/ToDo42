@@ -2142,18 +2142,8 @@ struct ItemDetailView: View {
                     }
                 }
             }
-            if item.hasAnyExtraPhotos {
-                MemoriesHeading()
-            }
-            ForEach(1...ItemPhotos.maxExtraSlots, id: \.self) { slot in
-                if let data = item.extraSlotData(slot), let image = UIImage(data: data) {
-                    stackedBitmap(
-                        image,
-                        deleteLabel: "Delete photo \(slot + 1)",
-                        onDelete: { clearExtraPhoto(slot: slot) }
-                    )
-                }
-            }
+            // Keep Make public with Add photo, above Memories. Extra photos
+            // are tall; putting these after them hid the controls on edit.
             if isEditing {
                 MakePublicButton(isPublic: item.isPublic) {
                     CloudSync.shared.setItemPublic(item, isPublic: !item.isPublic)
@@ -2174,6 +2164,18 @@ struct ItemDetailView: View {
                 }
                 .buttonStyle(.plain)
                 .accessibilityLabel(item.photoCount == 0 ? "Add photo" : "Add another photo")
+            }
+            if item.hasAnyExtraPhotos {
+                MemoriesHeading()
+            }
+            ForEach(1...ItemPhotos.maxExtraSlots, id: \.self) { slot in
+                if let data = item.extraSlotData(slot), let image = UIImage(data: data) {
+                    stackedBitmap(
+                        image,
+                        deleteLabel: "Delete photo \(slot + 1)",
+                        onDelete: { clearExtraPhoto(slot: slot) }
+                    )
+                }
             }
         }
     }
