@@ -587,6 +587,15 @@ body.public-view .done-check {
   letter-spacing: 0.02em;
 }
 
+.share-footer a {
+  font-weight: 600;
+  text-decoration: none;
+}
+
+.share-footer a:hover {
+  text-decoration: underline;
+}
+
 body.public-view #add-btn,
 body.public-view #switch-pair,
 body.public-view #copy-public-link,
