@@ -545,7 +545,9 @@ function publicListNames() {
   const host = cleanPairName(state.hostName);
   const guest = cleanPairName(state.guestName);
   if (host && guest) return `${host} & ${guest}`;
-  const custom = publicViewTitleParam();
+  const custom = cleanPairName(
+    String(publicViewTitleParam() || "").replace(/\s*public list\s*$/i, "").trim()
+  );
   if (custom) return custom;
   if (host) return host;
   if (guest) return guest;
