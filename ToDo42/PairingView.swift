@@ -62,7 +62,7 @@ struct PairingView: View {
                             .padding(.horizontal, 4)
                     }
                     Link(destination: URL(string: "https://save4two.com")!) {
-                        Text("save4two.com")
+                        Text("Save4Two")
                             .font(.caption.weight(.semibold))
                             .frame(maxWidth: .infinity)
                     }

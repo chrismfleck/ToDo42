@@ -307,7 +307,7 @@ struct HelpView: View {
                 .font(.footnote)
                 .foregroundStyle(.secondary)
             Link(destination: URL(string: "https://save4two.com")!) {
-                Text("save4two.com")
+                Text("Save4Two")
                     .font(.subheadline.weight(.semibold))
             }
             .accessibilityLabel("Open save4two.com")
