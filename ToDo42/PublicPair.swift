@@ -55,9 +55,21 @@ enum PublicPairIdentity {
         UserDefaults.standard.set(true, forKey: bootstrappedPrefix + privatePairID)
     }
 
-    static func viewURL(code: String) -> URL? {
+    static func namesTitle(myName: String, partnerName: String) -> String {
+        [myName, partnerName]
+            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+            .filter { !$0.isEmpty }
+            .joined(separator: " & ")
+    }
+
+    static func viewURL(code: String, namesTitle: String = "") -> URL? {
         var comps = URLComponents(string: viewBase)
-        comps?.queryItems = [URLQueryItem(name: "view", value: code)]
+        var items = [URLQueryItem(name: "view", value: code)]
+        let title = namesTitle.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !title.isEmpty {
+            items.append(URLQueryItem(name: "title", value: title))
+        }
+        comps?.queryItems = items
         return comps?.url
     }
 

@@ -206,7 +206,13 @@ final class PairSession {
 
     var publicViewURL: URL? {
         guard let code = publicInviteCode else { return nil }
-        return PublicPairIdentity.viewURL(code: code)
+        return PublicPairIdentity.viewURL(
+            code: code,
+            namesTitle: PublicPairIdentity.namesTitle(
+                myName: trimmedMyName,
+                partnerName: trimmedPartnerName
+            )
+        )
     }
 
     func switchToPair(_ id: String) {
@@ -3012,8 +3018,24 @@ final class CloudSync {
     /// Web subtitle reads public-pair hostName / guestName. Copy the Add names
     /// fields onto an already-created public pair (create only ran once).
     private func copyPublicPairNames(toPairID pairID: String) async {
-        let host = PairSession.shared.hostName
-        let guest = PairSession.shared.guestName
+        var host = PairSession.shared.hostName
+        var guest = PairSession.shared.guestName
+        if host.isEmpty { host = PairSession.shared.trimmedMyName }
+        if guest.isEmpty { guest = PairSession.shared.trimmedPartnerName }
+        if host.isEmpty || guest.isEmpty, let privateID = PairSession.shared.pairID {
+            if let privatePair = try? await database.record(
+                for: CKRecord.ID(recordName: "pair-\(privateID)")
+            ) {
+                let remoteHost = (privatePair["hostName"] as? String ?? "")
+                    .trimmingCharacters(in: .whitespacesAndNewlines)
+                let remoteGuest = (privatePair["guestName"] as? String ?? "")
+                    .trimmingCharacters(in: .whitespacesAndNewlines)
+                if host.isEmpty { host = remoteHost }
+                if guest.isEmpty { guest = remoteGuest }
+            }
+        }
+        if host.caseInsensitiveCompare("Public list") == .orderedSame { host = "" }
+        if guest.caseInsensitiveCompare("Public list") == .orderedSame { guest = "" }
         guard !host.isEmpty || !guest.isEmpty else { return }
         let recordID = CKRecord.ID(recordName: "pair-\(pairID)")
         guard let record = try? await database.record(for: recordID) else { return }
