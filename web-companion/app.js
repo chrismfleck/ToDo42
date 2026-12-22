@@ -9,6 +9,19 @@ const ENVIRONMENT = "production";
 const TOKEN_KEY = "save4two.ckApiToken";
 const PAIR_KEY = "save4two.pair";
 
+/** iOS ItemCategory.defaultTitle — used to ignore factory strings in CloudKit JSON. */
+const FACTORY_CATEGORY_TITLES = {
+  places: "Bed 4 Two",
+  fun: "Fun 4 Two",
+  eats: "Table 4 Two",
+  projects: "Projects 4 Two",
+  recipe: "Recipe 4 Two",
+  health: "Health Tips 4 Two",
+  vegasTrip: "Vegas Trip 4 Two",
+  londonTrip: "London Trip 4 Two",
+  dcTrip: "DC Trip 4 Two",
+};
+
 const CATEGORIES = [
   { raw: "places", title: "Bed 4 Two", page: 0, color: "var(--places)", icon: "🛏️" },
   { raw: "fun", title: "Fun 4 Two", page: 0, color: "var(--fun)", icon: "⛵" },
@@ -17,7 +30,7 @@ const CATEGORIES = [
   { raw: "recipe", title: "Recipe 4 Two", page: 1, color: "var(--recipe)", icon: "🍳" },
   { raw: "health", title: "Health Tips 4 Two", page: 1, color: "var(--health)", icon: "❤️" },
   { raw: "vegasTrip", title: "Vegas Trip 4 Two", page: 2, color: "var(--trip)", icon: "✈️" },
-  { raw: "londonTrip", title: "London Trip 4 Two", page: 2, color: "var(--trip)", icon: "✈️" },
+  { raw: "londonTrip", title: "Dade City 4 Two", page: 2, color: "var(--trip)", icon: "✈️" },
   { raw: "dcTrip", title: "DC Trip 4 Two", page: 2, color: "var(--trip)", icon: "✈️" },
 ];
 
@@ -105,8 +118,12 @@ function setStatus(id, message, kind = "") {
 
 function fieldValue(record, name) {
   const field = record?.fields?.[name];
-  if (!field) return undefined;
-  return field.value;
+  if (field === undefined || field === null) {
+    if (record && record[name] !== undefined && record[name] !== null) return record[name];
+    return undefined;
+  }
+  if (typeof field === "object" && "value" in field) return field.value;
+  return field;
 }
 
 function intFlag(value) {
@@ -624,14 +641,40 @@ async function queryItemsByPairID(pairID) {
   }
 }
 
-function applyCategoryJSON(raw) {
-  if (!raw) return;
-  try {
-    const payload = JSON.parse(raw);
-    state.categoryTitles = payload.titles || {};
-  } catch {
-    state.categoryTitles = {};
+function factoryCategoryTitle(raw) {
+  return FACTORY_CATEGORY_TITLES[raw] || CATEGORIES.find((c) => c.raw === raw)?.title || "";
+}
+
+function parseCategoryTitlesMap(raw) {
+  if (!raw) return {};
+  let payload = raw;
+  if (typeof raw === "string") {
+    const trimmed = raw.trim();
+    if (!trimmed) return {};
+    try {
+      payload = JSON.parse(trimmed);
+    } catch {
+      return {};
+    }
   }
+  if (!payload || typeof payload !== "object" || Array.isArray(payload)) return {};
+  const titles = payload.titles && typeof payload.titles === "object" && !Array.isArray(payload.titles)
+    ? payload.titles
+    : payload;
+  const out = {};
+  for (const [key, value] of Object.entries(titles)) {
+    if (key === "updatedAt" || key === "titles") continue;
+    const title = String(value ?? "").trim();
+    if (!title) continue;
+    // Same rule as iOS CategoryNames.applyRemoteJSON: factory strings are not renames.
+    if (title === factoryCategoryTitle(key)) continue;
+    out[key] = title;
+  }
+  return out;
+}
+
+function applyCategoryJSON(raw) {
+  state.categoryTitles = parseCategoryTitlesMap(raw);
 }
 
 async function openPairByCode(code) {
@@ -647,7 +690,11 @@ async function loadPair(pairID, inviteCode) {
   const id = String(pairID || "").replace(/^pair-/i, "").trim();
   const pair = await lookupPairRecord(id);
   const catalog = parseCatalog(fieldValue(pair, "itemIDs"));
-  applyCategoryJSON(fieldValue(pair, "categoryTitlesJSON"));
+  applyCategoryJSON(
+    fieldValue(pair, "categoryTitlesJSON") ||
+      fieldValue(pair, "categoryTitles") ||
+      ""
+  );
   const extraDeleted = String(fieldValue(pair, "deletedIDs") || "")
     .split(",")
     .map((s) => s.trim().toUpperCase())
