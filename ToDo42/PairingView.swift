@@ -460,7 +460,7 @@ struct PairingView: View {
                     .padding(.vertical, 4)
                     .accessibilityLabel("Public list link")
             } else {
-                Text("Pair first, then a public link appears here.")
+                Text("Preparing public link… keep this page open a moment.")
                     .font(.caption)
                     .foregroundStyle(.secondary)
             }
@@ -481,7 +481,7 @@ struct PairingView: View {
             .accessibilityLabel("Copy public list link")
         }
         .task {
-            await CloudSync.shared.ensureHiddenPublicPair()
+            await CloudSync.shared.ensureHiddenPublicPair(modelContext: modelContext)
         }
     }
 

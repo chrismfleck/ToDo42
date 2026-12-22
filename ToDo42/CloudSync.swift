@@ -199,8 +199,9 @@ final class PairSession {
 
     var publicInviteCode: String? {
         guard let pairID, !pairID.isEmpty else { return nil }
+        // Only a CloudKit-verified code. A locally computed code made a
+        // ?view= URL that the web page could not load.
         return PublicPairIdentity.storedInviteCode(for: pairID)
-            ?? PublicPairIdentity.inviteCode(for: pairID)
     }
 
     var publicViewURL: URL? {
@@ -2916,16 +2917,17 @@ final class CloudSync {
         UNUserNotificationCenter.current().add(request)
     }
 
-    func ensureHiddenPublicPair() async {
+    func ensureHiddenPublicPair(modelContext: ModelContext? = nil) async {
         guard PairSession.shared.isPaired, let privateID = PairSession.shared.pairID else { return }
-        if PublicPairIdentity.hasBootstrappedPublicPair(for: privateID),
-           PublicPairIdentity.storedInviteCode(for: privateID) != nil {
-            return
-        }
         await enqueue {
             do {
                 try await self.ensureiCloud()
+                PairSession.shared.statusMessage = "Publishing public list…"
                 _ = try await self.bootstrapHiddenPublicPair(privatePairID: privateID)
+                if let modelContext {
+                    await self.publishAllPublicItems(in: modelContext, privatePairID: privateID)
+                }
+                PairSession.shared.statusMessage = ""
             } catch {
                 PairSession.shared.statusMessage = Self.friendlyMessage(error)
             }
@@ -2981,20 +2983,16 @@ final class CloudSync {
 
     private func bootstrapHiddenPublicPair(privatePairID: String) async throws -> (pairID: String, code: String) {
         let publicID = PublicPairIdentity.pairID(for: privatePairID)
-        if PublicPairIdentity.hasBootstrappedPublicPair(for: privatePairID),
-           let code = PublicPairIdentity.storedInviteCode(for: privatePairID) {
-            return (publicID, code)
-        }
         let pairRecordID = CKRecord.ID(recordName: "pair-\(publicID)")
-        var publicPair = try? await database.record(for: pairRecordID)
-        if publicPair == nil {
+        if (try? await database.record(for: pairRecordID)) == nil {
             let created = CKRecord(recordType: "TDPair", recordID: pairRecordID)
             created["itemIDs"] = ""
             created["createdAt"] = Date()
-            created["hostName"] = "Public list"
-            created["guestName"] = ""
+            created["hostName"] = PairSession.shared.trimmedMyName.isEmpty
+                ? "Public list"
+                : PairSession.shared.trimmedMyName
+            created["guestName"] = PairSession.shared.trimmedPartnerName
             try await saveOverwriting(created)
-            publicPair = created
         }
         let code = try await resolvePublicInviteCode(privatePairID: privatePairID, publicPairID: publicID)
         PublicPairIdentity.storeInviteCode(code, for: privatePairID)
@@ -3003,26 +3001,62 @@ final class CloudSync {
     }
 
     private func resolvePublicInviteCode(privatePairID: String, publicPairID: String) async throws -> String {
-        if let stored = PublicPairIdentity.storedInviteCode(for: privatePairID) {
+        if let stored = PublicPairIdentity.storedInviteCode(for: privatePairID),
+           await publicCodeRecordPointsToPair(stored, publicPairID: publicPairID) {
             return stored
         }
-        // One create attempt. Do not probe 20 missing code-* records — each
-        // unknownItem counts toward CloudKit error-rate mitigation.
-        let code = PublicPairIdentity.inviteCode(for: privatePairID)
-        let codeID = CKRecord.ID(recordName: "code-\(code)")
-        if let existing = try? await database.record(for: codeID) {
-            let owner = (existing["pairID"] as? String ?? "")
-                .trimmingCharacters(in: .whitespacesAndNewlines)
-            if owner.isEmpty || owner.caseInsensitiveCompare(publicPairID) == .orderedSame {
+        for salt in 0..<3 {
+            let code = PublicPairIdentity.inviteCode(for: privatePairID, salt: salt)
+            if await publicCodeRecordPointsToPair(code, publicPairID: publicPairID) {
                 return code
             }
-            return PublicPairIdentity.inviteCode(for: privatePairID, salt: 1)
+            if await publicCodeRecordExists(code) { continue }
+            try await savePublicCodeRecord(code, publicPairID: publicPairID)
+            return code
         }
-        let record = CKRecord(recordType: "TDPairCode", recordID: codeID)
+        throw SyncError.message("Couldn't create the public list link. Try Force sync, then open Pair again.")
+    }
+
+    private func publicCodeRecordExists(_ code: String) async -> Bool {
+        let id = CKRecord.ID(recordName: "code-\(code)")
+        return (try? await database.record(for: id)) != nil
+    }
+
+    private func publicCodeRecordPointsToPair(_ code: String, publicPairID: String) async -> Bool {
+        let id = CKRecord.ID(recordName: "code-\(code)")
+        guard let existing = try? await database.record(for: id) else { return false }
+        let owner = (existing["pairID"] as? String ?? "")
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        return owner.caseInsensitiveCompare(publicPairID) == .orderedSame
+    }
+
+    private func savePublicCodeRecord(_ code: String, publicPairID: String) async throws {
+        let record = CKRecord(recordType: "TDPairCode", recordID: CKRecord.ID(recordName: "code-\(code)"))
         record["pairID"] = publicPairID
         record["createdAt"] = Date()
-        _ = try? await database.modifyRecords(saving: [record], deleting: [], savePolicy: .allKeys)
-        return code
+        let outcome = try await database.modifyRecords(
+            saving: [record],
+            deleting: [],
+            savePolicy: .allKeys
+        )
+        if case .failure(let error)? = outcome.saveResults[record.recordID] {
+            throw error
+        }
+        guard await publicCodeRecordPointsToPair(code, publicPairID: publicPairID) else {
+            throw SyncError.message("Public list code did not save. Open Pair and try again.")
+        }
+    }
+
+    private func publishAllPublicItems(in modelContext: ModelContext, privatePairID: String) async {
+        let items = ItemStore.items(forPair: privatePairID, in: modelContext, includeUnscoped: false)
+            .filter(\.isPublic)
+        for item in items {
+            do {
+                try await pushPublicClone(item, heartsOnly: false)
+            } catch {
+                PairSession.shared.statusMessage = Self.friendlyMessage(error)
+            }
+        }
     }
 
     private func pushPublicClone(_ item: TodoItem, heartsOnly: Bool) async throws {
@@ -3042,7 +3076,7 @@ final class CloudSync {
             record["updatedAt"] = item.updatedAt ?? Date()
             record["lastEditor"] = item.lastEditor
             try await saveOverwriting(record)
-            try? await registerItemIDs([cloneID.uuidString], onPairID: publicID)
+            try await registerItemIDs([cloneID.uuidString], onPairID: publicID)
             return
         }
         record["title"] = item.title
@@ -3060,7 +3094,7 @@ final class CloudSync {
         // marked add was accepted as a new private item and undid hearts.
         record["notifyKind"] = ""
         try await saveOverwriting(record)
-        try? await registerItemIDs([cloneID.uuidString], onPairID: publicID)
+        try await registerItemIDs([cloneID.uuidString], onPairID: publicID)
         if let data = item.imageData, !data.isEmpty {
             do {
                 let url = FileManager.default.temporaryDirectory
