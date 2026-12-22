@@ -197,8 +197,20 @@ final class PairSession {
         persistLocal()
     }
 
+    var publicInviteCode: String? {
+        guard let pairID, !pairID.isEmpty else { return nil }
+        return PublicPairIdentity.storedInviteCode(for: pairID)
+            ?? PublicPairIdentity.inviteCode(for: pairID)
+    }
+
+    var publicViewURL: URL? {
+        guard let code = publicInviteCode else { return nil }
+        return PublicPairIdentity.viewURL(code: code)
+    }
+
     func switchToPair(_ id: String) {
         guard id != pairID else { return }
+        guard !PublicPairIdentity.isHiddenPublicPair(id, privatePairID: pairID) else { return }
         guard let profile = savedPairs.first(where: { $0.pairID == id }) else { return }
         snapshotActiveIntoSavedPairs()
         apply(profile: profile)
@@ -999,6 +1011,7 @@ final class CloudSync {
                     // Heart-only: skip photo companions so partner taps stay snappy
                     // and cannot fail behind a large image upload.
                     try await self.saveHeart(item)
+                    await self.syncPublicMirror(for: item, heartsOnly: true)
                     PairSession.shared.statusMessage = ""
                     return
                 }
@@ -1023,6 +1036,7 @@ final class CloudSync {
                         Task { await self.retryCatalogRegister(itemID) }
                     }
                 }
+                await self.syncPublicMirror(for: item, heartsOnly: false)
             } catch {
                 PairSession.shared.statusMessage = Self.friendlyMessage(error)
             }
@@ -1347,6 +1361,7 @@ final class CloudSync {
             try? await self.addDeletedIDs([id.uuidString])
             try? await self.markCatalogDeleted([id.uuidString])
             _ = await self.tombstoneRemote(id)
+            await self.removePublicClone(originalID: id)
             PairSession.shared.statusMessage = ""
         }
     }
@@ -1816,6 +1831,7 @@ final class CloudSync {
             }
         }
         try? modelContext.save()
+        await reconcilePublicFlags(in: modelContext, privatePairID: pairID)
     }
 
     private func pushAll(_ items: [TodoItem], allowCreate: Bool) async throws {
@@ -1829,6 +1845,9 @@ final class CloudSync {
             }
             do {
                 try await saveItem(item, notifyKind: "", allowCreate: allowCreate)
+                if item.isPublic {
+                    try? await pushPublicClone(item, heartsOnly: false)
+                }
             } catch {
                 continue
             }
@@ -2399,6 +2418,12 @@ final class CloudSync {
         record["createdAt"] = item.createdAt
         record["updatedAt"] = item.updatedAt ?? item.createdAt
         record["lastEditor"] = item.lastEditor
+        // Optional Production fields. saveOverwriting drops them if the schema
+        // does not have isPublic / publicItemID yet.
+        record["isPublic"] = item.isPublic ? 1 : 0
+        if !item.publicItemID.isEmpty {
+            record["publicItemID"] = item.publicItemID
+        }
         // Catch-up pushes pass an empty notifyKind — do not wipe "add" on the
         // server or the partner's provisional-catalog accept can miss the row.
         // Never write notifyText: Production schema may reject it and break sync.
@@ -2472,7 +2497,8 @@ final class CloudSync {
         item: TodoItem,
         pairID: String,
         sortOrder: Int,
-        fileSuffix: String
+        fileSuffix: String,
+        ownerItemID: UUID? = nil
     ) async {
         guard let extra = data, !extra.isEmpty else {
             try? await database.deleteRecord(withID: recordID)
@@ -2481,7 +2507,7 @@ final class CloudSync {
         let record = (try? await database.record(for: recordID))
             ?? CKRecord(recordType: "TDItem", recordID: recordID)
         record["pairID"] = pairID
-        record["itemID"] = item.id.uuidString
+        record["itemID"] = (ownerItemID ?? item.id).uuidString
         record["sortOrder"] = sortOrder
         record["createdAt"] = item.createdAt
         record["updatedAt"] = item.updatedAt ?? item.createdAt
@@ -2551,6 +2577,12 @@ final class CloudSync {
         item.createdAt = record["createdAt"] as? Date ?? item.createdAt
         item.updatedAt = record["updatedAt"] as? Date ?? item.updatedAt
         item.lastEditor = record["lastEditor"] as? String ?? item.lastEditor
+        if record["isPublic"] != nil {
+            item.isPublic = CloudKitValues.flag(record["isPublic"])
+        }
+        if let publicItemID = record["publicItemID"] as? String, !publicItemID.isEmpty {
+            item.publicItemID = publicItemID
+        }
         if let asset = record["image"] as? CKAsset, let url = asset.fileURL,
            let data = try? Data(contentsOf: url), data.count < 8_000_000 {
             item.imageData = data
@@ -2863,6 +2895,264 @@ final class CloudSync {
         }
         let request = UNNotificationRequest(identifier: UUID().uuidString, content: content, trigger: nil)
         UNUserNotificationCenter.current().add(request)
+    }
+
+    func ensureHiddenPublicPair() async {
+        guard PairSession.shared.isPaired, let privateID = PairSession.shared.pairID else { return }
+        await enqueue {
+            do {
+                try await self.ensureiCloud()
+                _ = try await self.bootstrapHiddenPublicPair(privatePairID: privateID)
+            } catch {
+                PairSession.shared.statusMessage = Self.friendlyMessage(error)
+            }
+        }
+    }
+
+    func setItemPublic(_ item: TodoItem, isPublic: Bool) {
+        item.isPublic = isPublic
+        if let privateID = PairSession.shared.pairID, isPublic {
+            item.publicItemID = PublicPairIdentity.cloneItemID(
+                original: item.id,
+                privatePairID: privateID
+            ).uuidString
+        }
+        PairSession.shared.noteLocalEdit(item, kind: "edit")
+    }
+
+    private func syncPublicMirror(for item: TodoItem, heartsOnly: Bool) async {
+        guard let privateID = PairSession.shared.pairID, !privateID.isEmpty else { return }
+        if PublicPairIdentity.isHiddenPublicPair(item.pairID, privatePairID: privateID) {
+            return
+        }
+        if item.isPublic {
+            do {
+                try await pushPublicClone(item, heartsOnly: heartsOnly)
+            } catch {
+                PairSession.shared.statusMessage = Self.friendlyMessage(error)
+            }
+        } else if !item.publicItemID.isEmpty {
+            await removePublicClone(originalID: item.id)
+            item.publicItemID = ""
+        }
+    }
+
+    private func bootstrapHiddenPublicPair(privatePairID: String) async throws -> (pairID: String, code: String) {
+        let publicID = PublicPairIdentity.pairID(for: privatePairID)
+        let pairRecordID = CKRecord.ID(recordName: "pair-\(publicID)")
+        var publicPair = try? await database.record(for: pairRecordID)
+        if publicPair == nil {
+            let created = CKRecord(recordType: "TDPair", recordID: pairRecordID)
+            created["itemIDs"] = ""
+            created["createdAt"] = Date()
+            created["hostName"] = "Public list"
+            created["guestName"] = ""
+            try await saveOverwriting(created)
+            publicPair = created
+        }
+        let code = try await resolvePublicInviteCode(privatePairID: privatePairID, publicPairID: publicID)
+        PublicPairIdentity.storeInviteCode(code, for: privatePairID)
+        await persistPublicPairPointers(privatePairID: privatePairID, publicPairID: publicID, code: code)
+        return (publicID, code)
+    }
+
+    private func resolvePublicInviteCode(privatePairID: String, publicPairID: String) async throws -> String {
+        if let stored = PublicPairIdentity.storedInviteCode(for: privatePairID) {
+            return stored
+        }
+        if let pair = try? await database.record(for: CKRecord.ID(recordName: "pair-\(privatePairID)")),
+           let remote = pair["publicInviteCode"] as? String,
+           remote.trimmingCharacters(in: .whitespacesAndNewlines).count == 6 {
+            return remote.trimmingCharacters(in: .whitespacesAndNewlines)
+        }
+        for salt in 0..<20 {
+            let code = PublicPairIdentity.inviteCode(for: privatePairID, salt: salt)
+            let codeID = CKRecord.ID(recordName: "code-\(code)")
+            if let existing = try? await database.record(for: codeID) {
+                let owner = (existing["pairID"] as? String ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+                if owner.caseInsensitiveCompare(publicPairID) == .orderedSame {
+                    return code
+                }
+                continue
+            }
+            let record = CKRecord(recordType: "TDPairCode", recordID: codeID)
+            record["pairID"] = publicPairID
+            record["createdAt"] = Date()
+            do {
+                _ = try await database.modifyRecords(saving: [record], deleting: [], savePolicy: .allKeys)
+                return code
+            } catch {
+                continue
+            }
+        }
+        return PublicPairIdentity.inviteCode(for: privatePairID)
+    }
+
+    /// Best-effort. Production TDPair may not have these keys yet.
+    private func persistPublicPairPointers(privatePairID: String, publicPairID: String, code: String) async {
+        guard let pair = try? await database.record(for: CKRecord.ID(recordName: "pair-\(privatePairID)")) else { return }
+        pair["publicPairID"] = publicPairID
+        pair["publicInviteCode"] = code
+        try? await saveOverwriting(pair)
+    }
+
+    private func pushPublicClone(_ item: TodoItem, heartsOnly: Bool) async throws {
+        guard let privateID = PairSession.shared.pairID else { return }
+        let publicID = try await bootstrapHiddenPublicPair(privatePairID: privateID).pairID
+        let cloneID = PublicPairIdentity.cloneItemID(original: item.id, privatePairID: privateID)
+        item.publicItemID = cloneID.uuidString
+        let recordID = CKRecord.ID(recordName: "item-\(cloneID.uuidString)")
+        var record = (try? await database.record(for: recordID))
+            ?? CKRecord(recordType: "TDItem", recordID: recordID)
+        record["itemID"] = cloneID.uuidString
+        record["pairID"] = publicID
+        if heartsOnly, record["title"] != nil {
+            record["chrisHearted"] = item.chrisHearted ? 1 : 0
+            record["deenaHearted"] = item.deenaHearted ? 1 : 0
+            record["isDone"] = item.isDone ? 1 : 0
+            record["updatedAt"] = item.updatedAt ?? Date()
+            record["lastEditor"] = item.lastEditor
+            try await saveOverwriting(record)
+            try? await registerItemIDs([cloneID.uuidString], onPairID: publicID)
+            return
+        }
+        record["title"] = item.title
+        record["urlString"] = item.urlString ?? ""
+        record["notes"] = item.notes
+        record["categoryRaw"] = item.categoryRaw
+        record["chrisHearted"] = item.chrisHearted ? 1 : 0
+        record["deenaHearted"] = item.deenaHearted ? 1 : 0
+        record["isDone"] = item.isDone ? 1 : 0
+        record["sortOrder"] = item.sortOrder
+        record["createdAt"] = item.createdAt
+        record["updatedAt"] = item.updatedAt ?? item.createdAt
+        record["lastEditor"] = item.lastEditor
+        record["notifyKind"] = "add"
+        try await saveOverwriting(record)
+        try? await registerItemIDs([cloneID.uuidString], onPairID: publicID)
+        if let data = item.imageData, !data.isEmpty {
+            do {
+                let url = FileManager.default.temporaryDirectory
+                    .appendingPathComponent("\(cloneID.uuidString).jpg")
+                try data.write(to: url)
+                record["image"] = CKAsset(fileURL: url)
+                try await saveOverwriting(record)
+            } catch {
+                // Clone row is listed; photo can retry on the next public save.
+            }
+        }
+        await saveCompanionPhotos(forCloneID: cloneID, from: item, pairID: publicID)
+    }
+
+    private func saveCompanionPhotos(forCloneID cloneID: UUID, from item: TodoItem, pairID: String) async {
+        let highestFilled = (1...ItemPhotos.maxExtraSlots)
+            .reversed()
+            .first { item.extraSlotData($0) != nil } ?? 0
+        let syncThrough = max(highestFilled, 3)
+        for slot in 1...syncThrough {
+            let suffix = slot == 1 ? "extra" : "extra\(slot)"
+            await saveCompanionPhoto(
+                data: item.extraSlotData(slot),
+                recordID: CKRecord.ID(recordName: ItemPhotos.recordName(slot: slot, itemID: cloneID)),
+                item: item,
+                pairID: pairID,
+                sortOrder: -slot,
+                fileSuffix: "\(cloneID.uuidString)-\(suffix)",
+                ownerItemID: cloneID
+            )
+        }
+    }
+
+    private func removePublicClone(originalID: UUID) async {
+        guard let privateID = PairSession.shared.pairID else { return }
+        let publicID = PublicPairIdentity.pairID(for: privateID)
+        let cloneID = PublicPairIdentity.cloneItemID(original: originalID, privatePairID: privateID)
+        try? await markCatalogDeleted([cloneID.uuidString], onPairID: publicID)
+        let recordID = CKRecord.ID(recordName: "item-\(cloneID.uuidString)")
+        if let existing = try? await database.record(for: recordID) {
+            existing["notifyKind"] = "delete"
+            existing["title"] = ""
+            existing["pairID"] = publicID
+            existing["itemID"] = cloneID.uuidString
+            try? await saveOverwriting(existing)
+        }
+        for slot in 1...ItemPhotos.maxExtraSlots {
+            _ = try? await database.deleteRecord(
+                withID: CKRecord.ID(recordName: ItemPhotos.recordName(slot: slot, itemID: cloneID))
+            )
+        }
+    }
+
+    private func reconcilePublicFlags(in modelContext: ModelContext, privatePairID: String) async {
+        let publicID = PublicPairIdentity.pairID(for: privatePairID)
+        if let privatePair = try? await database.record(for: CKRecord.ID(recordName: "pair-\(privatePairID)")),
+           let remoteCode = privatePair["publicInviteCode"] as? String,
+           remoteCode.trimmingCharacters(in: .whitespacesAndNewlines).count == 6 {
+            PublicPairIdentity.storeInviteCode(
+                remoteCode.trimmingCharacters(in: .whitespacesAndNewlines),
+                for: privatePairID
+            )
+        }
+        guard let publicPair = try? await database.record(for: CKRecord.ID(recordName: "pair-\(publicID)")) else { return }
+        let live = Set(CloudKitValues.liveItemIDs(in: publicPair["itemIDs"] as? String).map { $0.uppercased() })
+        for item in ItemStore.items(forPair: privatePairID, in: modelContext, includeUnscoped: false) {
+            let cloneID = PublicPairIdentity.cloneItemID(original: item.id, privatePairID: privatePairID)
+            let listed = live.contains(cloneID.uuidString.uppercased())
+            if listed {
+                item.isPublic = true
+                item.publicItemID = cloneID.uuidString
+            } else {
+                let justToggled = Date().timeIntervalSince(item.updatedAt ?? .distantPast) < 45
+                if item.isPublic, justToggled { continue }
+                item.isPublic = false
+                item.publicItemID = ""
+            }
+        }
+        try? modelContext.save()
+    }
+
+    private func registerItemIDs(_ itemIDs: [String], onPairID pairID: String) async throws {
+        let allowed = itemIDs.filter { !$0.isEmpty && CloudKitValues.markedDeletedID($0) == nil }
+        guard !allowed.isEmpty else { return }
+        try await mutatePairRecord(pairID: pairID) { record in
+            let merged = CloudKitValues.mergedItemIDs(record["itemIDs"] as? String, allowed)
+            guard merged != (record["itemIDs"] as? String ?? "") else { return false }
+            record["itemIDs"] = merged
+            return true
+        }
+    }
+
+    private func markCatalogDeleted(_ ids: [String], onPairID pairID: String) async throws {
+        guard !ids.isEmpty else { return }
+        try await mutatePairRecord(pairID: pairID) { record in
+            let updated = CloudKitValues.markDeleted(record["itemIDs"] as? String, ids: ids)
+            guard updated != (record["itemIDs"] as? String ?? "") else { return false }
+            record["itemIDs"] = updated
+            return true
+        }
+    }
+
+    private func mutatePairRecord(pairID: String, _ mutate: @escaping (CKRecord) -> Bool) async throws {
+        let recordID = CKRecord.ID(recordName: "pair-\(pairID)")
+        var attempt = 0
+        while true {
+            let record = try await database.record(for: recordID)
+            guard mutate(record) else { return }
+            do {
+                let outcome = try await database.modifyRecords(
+                    saving: [record],
+                    deleting: [],
+                    savePolicy: .ifServerRecordUnchanged
+                )
+                if case .failure(let error)? = outcome.saveResults[record.recordID] {
+                    throw error
+                }
+                return
+            } catch let error as CKError where error.code == .serverRecordChanged && attempt < 5 {
+                attempt += 1
+                continue
+            }
+        }
     }
 
     private func claimNotice(_ record: CKRecord, kind: String) -> Bool {

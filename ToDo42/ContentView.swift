@@ -2142,6 +2142,9 @@ struct ItemDetailView: View {
                     }
                 }
             }
+            if item.hasAnyExtraPhotos {
+                MemoriesHeading()
+            }
             ForEach(1...ItemPhotos.maxExtraSlots, id: \.self) { slot in
                 if let data = item.extraSlotData(slot), let image = UIImage(data: data) {
                     stackedBitmap(
@@ -2149,6 +2152,11 @@ struct ItemDetailView: View {
                         deleteLabel: "Delete photo \(slot + 1)",
                         onDelete: { clearExtraPhoto(slot: slot) }
                     )
+                }
+            }
+            if isEditing {
+                MakePublicButton(isPublic: item.isPublic) {
+                    CloudSync.shared.setItemPublic(item, isPublic: !item.isPublic)
                 }
             }
             if isEditing, item.photoCount < ItemPhotos.maxCount {
@@ -2387,6 +2395,7 @@ struct AddItemView: View {
     @State private var selectedCategories: Set<ItemCategory> = [.places]
     @State private var photoItem: PhotosPickerItem?
     @State private var photoData: Data?
+    @State private var makePublic = false
     @State private var isLoadingMeta = false
     @State private var isSaving = false
     @State private var lastFetchedLink = ""
@@ -2465,6 +2474,9 @@ struct AddItemView: View {
                 }
 
                 Section {
+                    MakePublicButton(isPublic: makePublic) {
+                        makePublic.toggle()
+                    }
                     PhotosPicker(selection: $photoItem, matching: .images) {
                         if let photoData, let uiImage = UIImage(data: photoData) {
                             HStack(spacing: 12) {
@@ -2742,6 +2754,13 @@ struct AddItemView: View {
             sortOrder: nextSortOrder,
             pairID: PairSession.shared.pairID
         )
+        item.isPublic = makePublic
+        if makePublic, let pairID = PairSession.shared.pairID {
+            item.publicItemID = PublicPairIdentity.cloneItemID(
+                original: item.id,
+                privatePairID: pairID
+            ).uuidString
+        }
         modelContext.insert(item)
         PairSession.shared.noteLocalEdit(item, kind: "add")
         if let desktop = pendingDesktopItem {
