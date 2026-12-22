@@ -534,9 +534,16 @@ function parseViewTarget(raw) {
   return pairID ? { kind: "pair", pairID } : null;
 }
 
+function cleanPairName(raw) {
+  const name = String(raw || "").trim();
+  if (!name) return "";
+  if (/^public list$/i.test(name)) return "";
+  return name;
+}
+
 function publicListNames() {
-  const host = String(state.hostName || "").trim();
-  const guest = String(state.guestName || "").trim();
+  const host = cleanPairName(state.hostName);
+  const guest = cleanPairName(state.guestName);
   if (host && guest) return `${host} & ${guest}`;
   const custom = publicViewTitleParam();
   if (custom) return custom;
