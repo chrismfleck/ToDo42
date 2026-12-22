@@ -8,6 +8,7 @@ import SwiftUI
 enum PublicPairIdentity {
     static let viewBase = "https://app.save4two.com/"
     private static let codeDefaultsPrefix = "todo42.publicInviteCode."
+    private static let bootstrappedPrefix = "todo42.publicPairBootstrapped."
 
     static func pairID(for privatePairID: String) -> String {
         uuid5(name: "save4two.public.pair.\(privatePairID.lowercased())").uuidString
@@ -44,6 +45,14 @@ enum PublicPairIdentity {
 
     static func storeInviteCode(_ code: String, for privatePairID: String) {
         UserDefaults.standard.set(code, forKey: codeDefaultsPrefix + privatePairID)
+    }
+
+    static func hasBootstrappedPublicPair(for privatePairID: String) -> Bool {
+        UserDefaults.standard.bool(forKey: bootstrappedPrefix + privatePairID)
+    }
+
+    static func markBootstrappedPublicPair(for privatePairID: String) {
+        UserDefaults.standard.set(true, forKey: bootstrappedPrefix + privatePairID)
     }
 
     static func viewURL(code: String) -> URL? {
