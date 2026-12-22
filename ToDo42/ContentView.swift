@@ -1666,6 +1666,8 @@ struct ItemDetailView: View {
     /// Remounts the page once after an external link so TabView height restores.
     @State private var layoutRefresh = 0
     @State private var calendarAlertMessage: String?
+    /// TabView can deliver two taps for one press; the second would unlike.
+    @State private var lastHeartTap = Date.distantPast
 
     private var isGuest: Bool { pairSession.role == .deena }
 
@@ -2010,6 +2012,9 @@ struct ItemDetailView: View {
     }
 
     private func toggleSeatHeart(isPrimarySeat: Bool) {
+        let now = Date()
+        guard now.timeIntervalSince(lastHeartTap) > 0.4 else { return }
+        lastHeartTap = now
         if isPrimarySeat {
             item.chrisHearted.toggle()
         } else {
@@ -2142,13 +2147,11 @@ struct ItemDetailView: View {
                     }
                 }
             }
-            ForEach(1...ItemPhotos.maxExtraSlots, id: \.self) { slot in
-                if let data = item.extraSlotData(slot), let image = UIImage(data: data) {
-                    stackedBitmap(
-                        image,
-                        deleteLabel: "Delete photo \(slot + 1)",
-                        onDelete: { clearExtraPhoto(slot: slot) }
-                    )
+            // Keep Make public with Add photo, above Memories. Extra photos
+            // are tall; putting these after them hid the controls on edit.
+            if isEditing {
+                MakePublicButton(isPublic: item.isPublic) {
+                    CloudSync.shared.setItemPublic(item, isPublic: !item.isPublic)
                 }
             }
             if isEditing, item.photoCount < ItemPhotos.maxCount {
@@ -2166,6 +2169,18 @@ struct ItemDetailView: View {
                 }
                 .buttonStyle(.plain)
                 .accessibilityLabel(item.photoCount == 0 ? "Add photo" : "Add another photo")
+            }
+            if item.hasAnyExtraPhotos {
+                MemoriesHeading()
+            }
+            ForEach(1...ItemPhotos.maxExtraSlots, id: \.self) { slot in
+                if let data = item.extraSlotData(slot), let image = UIImage(data: data) {
+                    stackedBitmap(
+                        image,
+                        deleteLabel: "Delete photo \(slot + 1)",
+                        onDelete: { clearExtraPhoto(slot: slot) }
+                    )
+                }
             }
         }
     }
@@ -2387,6 +2402,7 @@ struct AddItemView: View {
     @State private var selectedCategories: Set<ItemCategory> = [.places]
     @State private var photoItem: PhotosPickerItem?
     @State private var photoData: Data?
+    @State private var makePublic = false
     @State private var isLoadingMeta = false
     @State private var isSaving = false
     @State private var lastFetchedLink = ""
@@ -2465,6 +2481,9 @@ struct AddItemView: View {
                 }
 
                 Section {
+                    MakePublicButton(isPublic: makePublic) {
+                        makePublic.toggle()
+                    }
                     PhotosPicker(selection: $photoItem, matching: .images) {
                         if let photoData, let uiImage = UIImage(data: photoData) {
                             HStack(spacing: 12) {
@@ -2742,6 +2761,13 @@ struct AddItemView: View {
             sortOrder: nextSortOrder,
             pairID: PairSession.shared.pairID
         )
+        item.isPublic = makePublic
+        if makePublic, let pairID = PairSession.shared.pairID {
+            item.publicItemID = PublicPairIdentity.cloneItemID(
+                original: item.id,
+                privatePairID: pairID
+            ).uuidString
+        }
         modelContext.insert(item)
         PairSession.shared.noteLocalEdit(item, kind: "add")
         if let desktop = pendingDesktopItem {

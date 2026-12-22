@@ -198,6 +198,10 @@ final class TodoItem {
     var placeSource: String?
     /// CloudKit list this row belongs to. Empty until migrated / stamped.
     var pairID: String = ""
+    /// Opt-in public web list. Default private. Not required on Production CloudKit.
+    var isPublic: Bool = false
+    /// Clone item UUID on the hidden public pair. Empty when private.
+    var publicItemID: String = ""
 
     init(
         title: String,
@@ -403,10 +407,13 @@ enum ItemStore {
     static func items(forPair pairID: String?, in context: ModelContext, includeUnscoped: Bool = true) -> [TodoItem] {
         let all = allItems(in: context)
         guard let pairID, !pairID.isEmpty else { return all }
+        let rows: [TodoItem]
         if includeUnscoped {
-            return all.filter { $0.pairID == pairID || $0.pairID.isEmpty }
+            rows = all.filter { $0.pairID == pairID || $0.pairID.isEmpty }
+        } else {
+            rows = all.filter { $0.pairID == pairID }
         }
-        return all.filter { $0.pairID == pairID }
+        return rows.filter { !PublicPairIdentity.isHiddenPublicPair($0.pairID, privatePairID: pairID) }
     }
 
     /// Assign legacy rows with no pair tag to the active pair so sync cannot wipe other lists.

@@ -40,6 +40,7 @@ struct PairingView: View {
                     namesCard
                     if session.isPaired, !session.isComposingNewPair {
                         connectedCard
+                        publicListCard
                         desktopLinkCard
                     }
                     if showInviteJoin {
@@ -61,7 +62,7 @@ struct PairingView: View {
                             .padding(.horizontal, 4)
                     }
                     Link(destination: URL(string: "https://save4two.com")!) {
-                        Text("save4two.com")
+                        Text("Save4Two")
                             .font(.caption.weight(.semibold))
                             .frame(maxWidth: .infinity)
                     }
@@ -138,7 +139,12 @@ struct PairingView: View {
             Text("Open a list, or add another partner. Unpair removes only that pair.")
                 .font(.caption)
                 .foregroundStyle(.secondary)
-            ForEach(session.savedPairs) { profile in
+            ForEach(session.savedPairs.filter {
+                !PublicPairIdentity.isHiddenPublicPair(
+                    $0.pairID,
+                    knownPrivatePairIDs: session.savedPairs.map(\.pairID) + [session.pairID].compactMap { $0 }
+                )
+            }) { profile in
                 let isActive = profile.pairID == session.pairID && !session.isComposingNewPair
                 Button {
                     session.switchToPair(profile.pairID)
@@ -437,6 +443,46 @@ struct PairingView: View {
         let role = session.role?.seatLabel ?? "?"
         let code = session.inviteCode ?? "no-code"
         return "Pair …\(short) · \(role) · code \(code)"
+    }
+
+    private var publicListCard: some View {
+        pairCard {
+            cardTitle("Public list", icon: "globe", tint: Palette.brandBlue(colorScheme))
+            Text("Only items you mark public appear here. The shared list and partner hearts stay private.")
+                .font(.caption)
+                .foregroundStyle(.secondary)
+            if let url = session.publicViewURL {
+                Text(url.absoluteString)
+                    .font(.footnote.weight(.semibold))
+                    .foregroundStyle(.primary)
+                    .textSelection(.enabled)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.vertical, 4)
+                    .accessibilityLabel("Public list link")
+            } else {
+                Text("Preparing public link… keep this page open a moment.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+            Button {
+                guard let url = session.publicViewURL else { return }
+                UIPasteboard.general.string = url.absoluteString
+                session.statusMessage = "Public list link copied."
+            } label: {
+                Text("Copy link")
+                    .font(.subheadline.weight(.semibold))
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, 10)
+                    .foregroundStyle(Palette.brandBlue(colorScheme))
+                    .background(softButtonFill, in: Capsule())
+            }
+            .buttonStyle(.plain)
+            .disabled(session.publicViewURL == nil)
+            .accessibilityLabel("Copy public list link")
+        }
+        .task {
+            await CloudSync.shared.ensureHiddenPublicPair(modelContext: modelContext)
+        }
     }
 
     private var desktopLinkCard: some View {
