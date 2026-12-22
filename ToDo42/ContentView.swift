@@ -1666,6 +1666,8 @@ struct ItemDetailView: View {
     /// Remounts the page once after an external link so TabView height restores.
     @State private var layoutRefresh = 0
     @State private var calendarAlertMessage: String?
+    /// TabView can deliver two taps for one press; the second would unlike.
+    @State private var lastHeartTap = Date.distantPast
 
     private var isGuest: Bool { pairSession.role == .deena }
 
@@ -2010,6 +2012,9 @@ struct ItemDetailView: View {
     }
 
     private func toggleSeatHeart(isPrimarySeat: Bool) {
+        let now = Date()
+        guard now.timeIntervalSince(lastHeartTap) > 0.4 else { return }
+        lastHeartTap = now
         if isPrimarySeat {
             item.chrisHearted.toggle()
         } else {

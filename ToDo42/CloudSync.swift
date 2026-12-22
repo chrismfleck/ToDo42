@@ -1610,16 +1610,20 @@ final class CloudSync {
                     remoteChris: remoteChris,
                     remoteDeena: remoteDeena
                 )
-                local.chrisHearted = PartnerHeartMerge.mergedChris(
-                    myRole: session.role,
-                    localChris: local.chrisHearted,
-                    remoteChris: remoteChris
-                )
-                local.deenaHearted = PartnerHeartMerge.mergedDeena(
-                    myRole: session.role,
-                    localDeena: local.deenaHearted,
-                    remoteDeena: remoteDeena
-                )
+                let localHeartAt = local.updatedAt ?? local.createdAt
+                let localHeartFresh = Date().timeIntervalSince(localHeartAt) < 90
+                if !localHeartFresh {
+                    local.chrisHearted = PartnerHeartMerge.mergedChris(
+                        myRole: session.role,
+                        localChris: local.chrisHearted,
+                        remoteChris: remoteChris
+                    )
+                    local.deenaHearted = PartnerHeartMerge.mergedDeena(
+                        myRole: session.role,
+                        localDeena: local.deenaHearted,
+                        remoteDeena: remoteDeena
+                    )
+                }
                 if RemoteItemApply.shouldApplyRemoteContent(
                     localUpdated: local.updatedAt ?? local.createdAt,
                     remoteUpdated: remoteUpdated,
