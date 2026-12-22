@@ -2,7 +2,7 @@
 
 A **review-only** browser sketch for existing iPhone users. It talks to the same CloudKit container the shipping Save4Two iPhone app uses. It is **not** published, **not** verified live against iCloud, and it does **not** change the iOS app.
 
-Open `index.html` from a local static server (see Preview). Do not deploy this to save4two.com until Chris approves it and adds an Apple web API token.
+Open `index.html` from a local static server (see Preview). Live site is **https://app.save4two.com** (see Redeploy). Leave **https://save4two.com** as the marketing site.
 
 ---
 
@@ -119,7 +119,7 @@ From the repo root:
 python3 -m http.server 4173 --directory web-companion
 ```
 
-Then open `http://127.0.0.1:4173/`. Layout-only chrome (empty lists, **not** iCloud data): `http://127.0.0.1:4173/?preview=ui`. Do not point DNS or Cloudflare Pages at this folder until Chris approves.
+Then open `http://127.0.0.1:4173/`. Layout-only chrome (empty lists, **not** iCloud data): `http://127.0.0.1:4173/?preview=ui`.
 
 ### Public read-only view (`?view=`)
 
@@ -158,3 +158,50 @@ window.SAVE4TWO_CLOUDKIT = {
 ```
 
 Emergency fallback: `?setup=1` shows the paste-token screen.
+
+---
+
+## Redeploy to app.save4two.com
+
+Use this after every `web-companion/` fix. Do **not** create a new Cloudflare project. Do **not** upload to the marketing site at save4two.com.
+
+| | |
+| --- | --- |
+| Live URL | https://app.save4two.com |
+| Cloudflare project | **delicate-poetry-5019** |
+| Zip must include | `index.html`, `app.js`, `styles.css`, **`config.js`**, `assets/` |
+
+**1. Pull**
+
+```bash
+cd /Users/chris/ToDo42
+git pull
+```
+
+**2. Confirm the token file is still on this Mac**
+
+```bash
+cd /Users/chris/ToDo42/web-companion
+ls config.js
+```
+
+You should see `config.js`. Recreate it only if that file is missing (`cp config.example.js config.js`, paste the CloudKit web API token on one line, save). Never commit `config.js`.
+
+**3. Zip**
+
+```bash
+cd /Users/chris/ToDo42/web-companion
+zip -r ~/Desktop/save4two-web.zip index.html app.js styles.css config.js assets
+```
+
+**4. Replace the live site**
+
+1. [Cloudflare dashboard](https://dash.cloudflare.com/) → **Workers & Pages**
+2. Open **delicate-poetry-5019**
+3. Top right: **New deployment**
+4. Upload **save4two-web.zip** from the Desktop
+5. Deploy
+
+**5. Check**
+
+Private window → https://app.save4two.com → hard-refresh.
