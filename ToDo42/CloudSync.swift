@@ -1507,6 +1507,12 @@ final class CloudSync {
             if RemoteItemApply.extraSlot(recordName: record.recordID.recordName) != nil {
                 continue
             }
+            // Public-list clones live on a hidden pair. Never merge them into
+            // the private list — that duplicated "tiny home" rows and undid hearts.
+            let remotePair = (record["pairID"] as? String ?? "")
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+            if !remotePair.isEmpty, remotePair != pairID { continue }
+            if PublicPairIdentity.isHiddenPublicPair(remotePair, privatePairID: pairID) { continue }
             guard let itemID = record["itemID"] as? String, let uuid = UUID(uuidString: itemID) else { continue }
             // Authoritatively deleted on the shared pair record — never revive it,
             // regardless of who owns the (creator-only) item row.
@@ -1689,6 +1695,9 @@ final class CloudSync {
             }
         }
         for record in extraRecords {
+            let extraPair = (record["pairID"] as? String ?? "")
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+            if !extraPair.isEmpty, extraPair != pairID { continue }
             guard let itemID = RemoteItemApply.extraItemID(
                 recordName: record.recordID.recordName,
                 itemID: record["itemID"] as? String
@@ -2000,6 +2009,9 @@ final class CloudSync {
                 }
                 pairQueryOK = true
                 for record in queried {
+                    let pid = (record["pairID"] as? String ?? "")
+                        .trimmingCharacters(in: .whitespacesAndNewlines)
+                    if !pid.isEmpty, pid != pairID { continue }
                     found[record.recordID.recordName] = record
                 }
             } catch {
@@ -2051,6 +2063,9 @@ final class CloudSync {
         if !refreshNames.isEmpty {
             let refreshed = await fetchNamedRecords(refreshNames.map { "item-\($0)" })
             for record in refreshed.records {
+                let pid = (record["pairID"] as? String ?? "")
+                    .trimmingCharacters(in: .whitespacesAndNewlines)
+                if !pid.isEmpty, pid != pairID { continue }
                 found[record.recordID.recordName] = record
             }
             for name in refreshed.unknownNames where name.hasPrefix("item-") {
@@ -2064,6 +2079,9 @@ final class CloudSync {
             try? await Task.sleep(nanoseconds: 250_000_000)
             let retried = await fetchNamedRecords(stillMissing.map { "item-\($0)" })
             for record in retried.records {
+                let pid = (record["pairID"] as? String ?? "")
+                    .trimmingCharacters(in: .whitespacesAndNewlines)
+                if !pid.isEmpty, pid != pairID { continue }
                 found[record.recordID.recordName] = record
             }
             for name in retried.unknownNames where name.hasPrefix("item-") {
@@ -2927,7 +2945,11 @@ final class CloudSync {
         }
         if item.isPublic {
             do {
-                try await pushPublicClone(item, heartsOnly: heartsOnly)
+                if heartsOnly {
+                    await pushPublicCloneHeartsOnly(item)
+                } else {
+                    try await pushPublicClone(item, heartsOnly: false)
+                }
             } catch {
                 PairSession.shared.statusMessage = Self.friendlyMessage(error)
             }
@@ -2935,6 +2957,25 @@ final class CloudSync {
             await removePublicClone(originalID: item.id)
             item.publicItemID = ""
         }
+    }
+
+    /// Heart / Done on the private item must not bootstrap a public pair or
+    /// re-upload photos. That work sat on the sync queue and a clone saved
+    /// with notifyKind "add" could come back as a second private row.
+    private func pushPublicCloneHeartsOnly(_ item: TodoItem) async {
+        guard let privateID = PairSession.shared.pairID else { return }
+        let publicID = PublicPairIdentity.pairID(for: privateID)
+        let cloneID = PublicPairIdentity.cloneItemID(original: item.id, privatePairID: privateID)
+        let recordID = CKRecord.ID(recordName: "item-\(cloneID.uuidString)")
+        guard let record = try? await database.record(for: recordID) else { return }
+        let remotePair = (record["pairID"] as? String ?? "")
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        if !remotePair.isEmpty, remotePair != publicID { return }
+        record["chrisHearted"] = item.chrisHearted ? 1 : 0
+        record["deenaHearted"] = item.deenaHearted ? 1 : 0
+        record["isDone"] = item.isDone ? 1 : 0
+        record["updatedAt"] = item.updatedAt ?? Date()
+        try? await saveOverwriting(record)
     }
 
     private func bootstrapHiddenPublicPair(privatePairID: String) async throws -> (pairID: String, code: String) {
@@ -3027,7 +3068,9 @@ final class CloudSync {
         record["createdAt"] = item.createdAt
         record["updatedAt"] = item.updatedAt ?? item.createdAt
         record["lastEditor"] = item.lastEditor
-        record["notifyKind"] = "add"
+        // Do not use notifyKind "add" — that is a private-list signal. A clone
+        // marked add was accepted as a new private item and undid hearts.
+        record["notifyKind"] = ""
         try await saveOverwriting(record)
         try? await registerItemIDs([cloneID.uuidString], onPairID: publicID)
         if let data = item.imageData, !data.isEmpty {
