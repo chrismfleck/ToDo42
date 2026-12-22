@@ -569,14 +569,18 @@ body.public-view .done-check {
 .toolbar .btn { width: auto; margin-top: 0; padding: 8px 14px; font-size: 13px; }
 
 .public-heading {
-  font-family: "Caveat", cursive;
-  font-weight: 700;
-  font-size: 40px;
-  line-height: 1.1;
+  font-family: "DM Sans", system-ui, sans-serif;
+  font-weight: 500;
+  font-size: 14px;
+  line-height: 1.3;
   text-align: center;
-  color: #fff;
-  letter-spacing: 0.02em;
-  margin: 4px 0 14px;
+  color: var(--muted);
+  letter-spacing: 0.01em;
+  margin: 0 0 10px;
+}
+
+body.public-view .wordmark {
+  height: 36px;
 }
 
 .share-footer {

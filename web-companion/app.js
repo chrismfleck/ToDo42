@@ -534,12 +534,22 @@ function parseViewTarget(raw) {
   return pairID ? { kind: "pair", pairID } : null;
 }
 
-function publicListTitle() {
+function publicListNames() {
+  const host = String(state.hostName || "").trim();
+  const guest = String(state.guestName || "").trim();
+  if (host && guest) return `${host} & ${guest}`;
   const custom = publicViewTitleParam();
   if (custom) return custom;
-  if (state.hostName && state.guestName) return `${state.hostName} & ${state.guestName}`;
-  if (state.hostName) return state.hostName;
-  return "Shared Save4Two List";
+  if (host) return host;
+  if (guest) return guest;
+  return "";
+}
+
+function publicListTitle() {
+  const names = publicListNames();
+  if (!names) return "Public list";
+  if (/\bpublic list\b/i.test(names)) return names;
+  return `${names} public list`;
 }
 
 function publicCategoryRaws() {
@@ -548,8 +558,12 @@ function publicCategoryRaws() {
     for (const raw of item.categories || []) present.add(raw);
     if (item.categoryRaw) present.add(item.categoryRaw);
   }
-  const ordered = PAGES.flat().filter((raw) => present.has(raw));
-  return ordered.length ? ordered : PAGES[0];
+  const knownOrder = PAGES.flat();
+  const known = knownOrder.filter((raw) => present.has(raw));
+  const extras = [...present].filter((raw) => !knownOrder.includes(raw));
+  extras.sort((a, b) => categoryTitle(a).localeCompare(categoryTitle(b)));
+  const ordered = [...known, ...extras];
+  return ordered.length ? ordered : knownOrder.slice(0, 3);
 }
 
 function publicViewLink() {
@@ -701,21 +715,28 @@ async function loadPair(pairID, inviteCode) {
     .filter(Boolean);
   extraDeleted.forEach((deletedID) => catalog.deleted.add(deletedID));
 
-  const names = catalog.live.map((itemID) => (itemID.startsWith("item-") ? itemID : `item-${itemID}`));
-  const records = await fetchRecords(names);
+  const names = catalog.live.flatMap((itemID) => {
+    const itemUUID = String(itemID || "").replace(/^item-/i, "");
+    if (!itemUUID) return [];
+    const prefixed = String(itemID).startsWith("item-") ? String(itemID) : `item-${itemUUID}`;
+    return [...new Set([
+      prefixed,
+      `item-${itemUUID}`,
+      `item-${itemUUID.toUpperCase()}`,
+      `item-${itemUUID.toLowerCase()}`,
+    ])];
+  });
+  // Always merge a pairID query. If the catalog is stale, new-category clones
+  // can exist in CloudKit and still be missing from pair.itemIDs.
+  const [records, queried] = await Promise.all([
+    fetchRecords(names),
+    queryItemsByPairID(id),
+  ]);
   const byID = new Map();
-  for (const record of records) {
+  for (const record of [...records, ...queried]) {
     const item = parseItem(record);
     if (!item || catalog.deleted.has(item.id.toUpperCase())) continue;
     byID.set(item.id.toUpperCase(), item);
-  }
-  if (!byID.size) {
-    const queried = await queryItemsByPairID(id);
-    for (const record of queried) {
-      const item = parseItem(record);
-      if (!item || catalog.deleted.has(item.id.toUpperCase())) continue;
-      byID.set(item.id.toUpperCase(), item);
-    }
   }
 
   state.pairID = id;
@@ -1400,7 +1421,7 @@ function wire() {
 
 function showPublicError(message) {
   document.body.classList.add("public-view");
-  document.title = publicViewTitleParam() || "Shared Save4Two List";
+  document.title = publicListTitle();
   show("public-error-screen");
   setStatus("public-error-status", message, "error");
 }
@@ -1473,7 +1494,8 @@ async function startPublicView(raw) {
 }
 
 function layoutPreviewRequested() {
-  return new URLSearchParams(location.search).get("preview") === "ui";
+  const preview = new URLSearchParams(location.search).get("preview");
+  return preview === "ui" || preview === "public";
 }
 
 function showLayoutPreview() {
@@ -1482,6 +1504,9 @@ function showLayoutPreview() {
   state.guestName = "Deena";
   state.inviteCode = "preview";
   state.items = [];
+  if (new URLSearchParams(location.search).get("preview") === "public") {
+    state.publicView = true;
+  }
   renderHome();
   setStatus(
     "home-status",

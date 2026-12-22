@@ -119,7 +119,7 @@ From the repo root:
 python3 -m http.server 4173 --directory web-companion
 ```
 
-Then open `http://127.0.0.1:4173/`. Layout-only chrome (empty lists, **not** iCloud data): `http://127.0.0.1:4173/?preview=ui`.
+Then open `http://127.0.0.1:4173/`. Layout-only chrome (empty lists, **not** iCloud data): `http://127.0.0.1:4173/?preview=ui`. Public-list subtitle chrome: `http://127.0.0.1:4173/?preview=public`.
 
 ### Public read-only view (`?view=`)
 
@@ -137,7 +137,7 @@ http://127.0.0.1:4173/?view=281089&title=Our%20Trip
 ```
 
 - `view` accepts the 6-digit iPhone invite code (`TDPairCode` → `pairID`), a bare pair UUID, or `pair-<uuid>`.
-- `title` is optional; otherwise the heading is `hostName & guestName` or **Shared Save4Two List**.
+- The subtitle is `{hostName} & {guestName} public list` in a small font. `title` is optional and used only when the pair names are missing.
 
 From the signed-in companion (no `?view=`), open a list and click **Copy public view link**. That copies `?view=<code>` when the invite code is known, otherwise `?view=<pairID>`.
 
