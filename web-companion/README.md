@@ -28,14 +28,15 @@ It does **not** upload photos, delete items, reorder, pair a new couple, or touc
 | `https://app.save4two.com/save?pair=<publicPairID>&item=<publicItemID>` | Universal Link / browser handoff for one spot |
 | `https://app.save4two.com/save?handle=<handle>&item=<publicItemID>` | Same, resolved via the creator handle |
 
-Cloudflare Pages rewrites (`web-companion/_redirects`):
+Cloudflare Workers Static Assets rewrites (`web-companion/_redirects`) target `/` (not `/index.html`, which 307s to `/` on `delicate-poetry-5019`):
 
 ```
-/@*     /index.html  200
-/save*  /index.html  200
+/@* / 200
+/save / 200
+/save/* / 200
 ```
 
-Apple App Site Association template: `web-companion/.well-known/apple-app-site-association` (paths `/save*`). The Team ID is the placeholder `TEAMID` until it is known. `_headers` serves that file as `Content-Type: application/json`.
+Apple App Site Association: `web-companion/.well-known/apple-app-site-association` (paths `/save*`, Team ID `Q392X463G9` from `DEVELOPMENT_TEAM`). `_headers` serves that file as `Content-Type: application/json`.
 
 Public pages show no heart icons. Each card’s blue **Save4Two** button goes to `/save?...`. Venue/affiliate buttons use optional `TDItem.bookingURL` / `bookingLabel` (`Reserve ↗` / `Book ↗` / `Shop ↗` / `View ↗`).
 
