@@ -8,13 +8,38 @@ Open `index.html` from a local static server (see Preview). Live site is **https
 
 ## What this sketch does
 
-- Sign in with Apple ID through CloudKit JS (after a web API token is configured)
-- Open a paired list with the same 6-digit invite code the iPhone uses
-- View items by category, including hearts, notes, links, the primary photo, and extra companion photos
+- **Public creator pages** at `/@handle` (primary) and `/?view=<code>` (fallback)
+- Compact single-column row cards (no hearts on public pages), category tabs, App Store header button
+- Exact-spot handoff at `/save?pair=&item=` or `/save?handle=&item=`
+- Private 6-digit pair-code login is tucked behind *Have a pair code? Open on desktop*
+- Sign in with Apple ID through CloudKit JS (after a web API token is configured) for private pair lists
 - Add a text item (title / link / notes / category) using only Production-safe CloudKit fields
-- **Public read-only view** at `?view=<invite-code>` or `?view=<pairID>` — no Apple ID sign-in; copy the link from the signed-in companion
 
-It does **not** upload photos, delete items, reorder, pair a new couple, or touch SwiftData.
+It does **not** upload photos, delete items, reorder, pair a new couple, or touch SwiftData. Do **not** merge this PR or deploy it to Cloudflare until Chris says so.
+
+---
+
+## Public creator URLs
+
+| URL | What it does |
+| --- | --- |
+| `https://app.save4two.com/@handle` | Strip `/@`, lowercase, fetch `TDCreatorHandle` record `handle-<lowercase>` from Production public DB (`iCloud.com.chrisfleck.ToDo42`), read `publicPairID` (plus optional `handle`, `displayName`, `avatarAsset`, `stay22AID`, `amazonTag`), then load that public pair’s items |
+| `https://app.save4two.com/?view=<code>` | Fallback: 6-digit invite code, bare pair UUID, or `pair-<uuid>` |
+| `https://app.save4two.com/save?pair=<publicPairID>&item=<publicItemID>` | Universal Link / browser handoff for one spot |
+| `https://app.save4two.com/save?handle=<handle>&item=<publicItemID>` | Same, resolved via the creator handle |
+
+Cloudflare Pages rewrites (`web-companion/_redirects`):
+
+```
+/@*     /index.html  200
+/save*  /index.html  200
+```
+
+Apple App Site Association template: `web-companion/.well-known/apple-app-site-association` (paths `/save*`). The Team ID is the placeholder `TEAMID` until it is known. `_headers` serves that file as `Content-Type: application/json`.
+
+Public pages show no heart icons. Each card’s blue **Save4Two** button goes to `/save?...`. Venue/affiliate buttons use optional `TDItem.bookingURL` / `bookingLabel` (`Reserve ↗` / `Book ↗` / `Shop ↗` / `View ↗`).
+
+Without a live CloudKit token, use the demo routes below. Unknown handles show a clean error, not the token-paste screen.
 
 ---
 
@@ -45,8 +70,9 @@ Record types and names:
 | --- | --- | --- |
 | `TDPairCode` | `code-<6 digits>` | Invite lookup → `pairID` |
 | `TDPair` | `pair-<uuid>` | Shared catalog: `itemIDs`, `hostName`, `guestName`, `createdAt`. Optional `categoryTitlesJSON`, `deletedIDs` (may be rejected on Production). |
-| `TDItem` | `item-<uuid>` | List row |
+| `TDItem` | `item-<uuid>` | List row. Optional public fields: `bookingURL`, `bookingLabel`, `location` |
 | `TDItem` | `extra-<uuid>` … `extra9-<uuid>` | Extra photos; **not** list rows (`sortOrder` negative, empty title) |
+| `TDCreatorHandle` | `handle-<lowercase>` | Public creator URL → `publicPairID`, plus optional `handle`, `displayName`, `avatarAsset`, `stay22AID`, `amazonTag` |
 
 Production-safe `TDItem` fields (from `CloudSync.productionItemKeys`):
 
@@ -113,21 +139,31 @@ Invite codes are 6 digits in the **public** database. Treat the API token like a
 
 ## Preview (not public)
 
-From the repo root:
+`/@*` and `/save*` need the rewrite server (plain `python3 -m http.server` will 404 those paths):
 
 ```bash
-python3 -m http.server 4173 --directory web-companion
+python3 web-companion/preview-server.py
 ```
 
-Then open `http://127.0.0.1:4173/`. Layout-only chrome (empty lists, **not** iCloud data): `http://127.0.0.1:4173/?preview=ui`.
+Then:
+
+```
+http://127.0.0.1:4173/
+http://127.0.0.1:4173/?preview=creator
+http://127.0.0.1:4173/@preview
+http://127.0.0.1:4173/save?handle=preview&item=demo-1
+http://127.0.0.1:4173/@missing-handle
+```
+
+`/@preview` and `/?preview=creator` load six demo spots with no CloudKit token. `/@missing-handle` is the clean unknown-handle error. `/` is the public landing page; the 6-digit pair-code screen is behind *Have a pair code? Open on desktop*. Private signed-in chrome (empty lists, **not** iCloud): `http://127.0.0.1:4173/?preview=ui`. Emergency token paste: `/?setup=1`.
 
 ### Public read-only view (`?view=`)
 
-Anyone with the link can open a list **without** Sign in with Apple. The page uses the CloudKit web API token in `config.js` / `config.local.js` to read the **public** database only. Hearts, add, and partner chrome are hidden.
+Anyone with the link can open a list **without** Sign in with Apple. The page uses the CloudKit web API token in `config.js` / `config.local.js` to read the **public** database only. Hearts, add, and partner chrome are hidden. The compact creator row-card layout is used.
 
-Requires `config.js` (same token as the signed-in companion). Create a **separate pair** in the iPhone app if you want a dedicated shareable subset.
+Requires `config.js` (same token as the signed-in companion) for live lists. Create a **separate pair** in the iPhone app if you want a dedicated shareable subset.
 
-Local URLs (server from repo root as above):
+Local URLs:
 
 ```
 http://127.0.0.1:4173/?view=281089
@@ -138,8 +174,6 @@ http://127.0.0.1:4173/?view=281089&title=Our%20Trip
 
 - `view` accepts the 6-digit iPhone invite code (`TDPairCode` → `pairID`), a bare pair UUID, or `pair-<uuid>`.
 - `title` is optional; otherwise the heading is `hostName & guestName` or **Shared Save4Two List**.
-
-From the signed-in companion (no `?view=`), open a list and click **Copy public view link**. That copies `?view=<code>` when the invite code is known, otherwise `?view=<pairID>`.
 
 If the token is missing you get a read-only error, not the paste-token or Apple sign-in screens. If the code/id is unknown: “This shared list was not found.”
 
@@ -169,7 +203,7 @@ Use this after every `web-companion/` fix. Do **not** create a new Cloudflare pr
 | --- | --- |
 | Live URL | https://app.save4two.com |
 | Cloudflare project | **delicate-poetry-5019** |
-| Zip must include | `index.html`, `app.js`, `styles.css`, **`config.js`**, `assets/` |
+| Zip must include | `index.html`, `app.js`, `styles.css`, **`config.js`**, `assets/`, `_redirects`, `_headers`, `.well-known/` |
 
 **1. Pull**
 
@@ -191,7 +225,7 @@ You should see `config.js`. Recreate it only if that file is missing (`cp config
 
 ```bash
 cd /Users/chris/ToDo42/web-companion
-zip -r ~/Desktop/save4two-web.zip index.html app.js styles.css config.js assets
+zip -r ~/Desktop/save4two-web.zip index.html app.js styles.css config.js assets _redirects _headers .well-known
 ```
 
 **4. Replace the live site**

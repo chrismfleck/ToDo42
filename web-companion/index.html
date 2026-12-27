@@ -4,7 +4,7 @@
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <meta name="referrer" content="no-referrer" />
-  <title>Save 4 Two</title>
+  <title>Save4Two</title>
   <link rel="icon" href="assets/app-icon.png" type="image/png" />
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
@@ -15,7 +15,61 @@
   <div class="app" id="app">
     <p class="sketch-banner hidden">Sketch for review · not published · iCloud not live-tested</p>
 
-    <section id="setup-screen" class="panel">
+    <section id="landing-screen" class="creator-page hidden">
+      <header class="creator-hero">
+        <a class="creator-app-btn" href="https://apps.apple.com/us/app/save4two/id6806054108">Save4Two</a>
+        <div class="creator-identity">
+          <img class="creator-avatar" src="assets/app-icon.png" alt="" />
+          <div>
+            <div class="creator-handle">Save4Two</div>
+            <div class="creator-spots">Save spots with someone you trust</div>
+          </div>
+        </div>
+      </header>
+      <p class="landing-lede">Public lists from creators. Your pair stays private.</p>
+      <a class="btn btn-primary" href="https://apps.apple.com/us/app/save4two/id6806054108">Get Save4Two on the App Store</a>
+      <footer class="creator-foot">
+        <button type="button" class="pair-code-tuck js-open-pair-code">Have a pair code? Open on desktop</button>
+      </footer>
+    </section>
+
+    <section id="creator-screen" class="creator-page hidden">
+      <header class="creator-hero">
+        <a class="creator-app-btn" href="https://apps.apple.com/us/app/save4two/id6806054108">Save4Two</a>
+        <div class="creator-identity">
+          <img class="creator-avatar" id="creator-avatar" src="assets/app-icon.png" alt="" />
+          <div>
+            <div class="creator-handle" id="creator-handle">@handle</div>
+            <div class="creator-spots" id="creator-spots">0 spots</div>
+          </div>
+        </div>
+      </header>
+      <div class="creator-tabs" id="creator-tabs" role="tablist"></div>
+      <div class="creator-list" id="creator-list"></div>
+      <footer class="creator-foot">
+        <p class="creator-claim" id="creator-claim"></p>
+        <p class="creator-ftc" id="creator-ftc"></p>
+        <button type="button" class="pair-code-tuck js-open-pair-code">Have a pair code? Open on desktop</button>
+      </footer>
+    </section>
+
+    <section id="save-screen" class="creator-page hidden">
+      <a class="save-back" id="save-back" href="/">‹ Back to list</a>
+      <div class="save-card">
+        <div class="save-photo-wrap">
+          <img id="save-photo" alt="" />
+        </div>
+        <p class="save-cat" id="save-cat"></p>
+        <h1 class="save-title" id="save-title"></h1>
+        <p class="save-line" id="save-line"></p>
+        <p class="save-credit" id="save-credit"></p>
+        <a class="btn btn-primary" id="save-appstore" href="https://apps.apple.com/us/app/save4two/id6806054108">Get Save4Two on the App Store</a>
+        <a class="btn btn-ghost hidden" id="save-open-app" href="#">Open in Save4Two</a>
+        <div class="save-links" id="save-links"></div>
+      </div>
+    </section>
+
+    <section id="setup-screen" class="panel hidden">
       <div class="brand-lockup">
         <img src="assets/app-icon.png" alt="" />
         <span>Save 4 Two</span>
@@ -57,9 +111,7 @@
       </div>
       <h1>Open a paired list</h1>
       <p class="lede">
-        Enter the 6-digit invite code from Pair on the iPhone. That looks up
-        <code>TDPairCode</code> then <code>TDPair</code> in the public database — the same
-        path the partner phone uses.
+        Enter the 6-digit invite code from Pair on the iPhone.
       </p>
       <label class="field" for="pair-code">Invite code</label>
       <input id="pair-code" type="text" inputmode="numeric" maxlength="6" placeholder="000000" />
@@ -78,10 +130,11 @@
         <img src="assets/app-icon.png" alt="" />
         <span>Save 4 Two</span>
       </div>
-      <h1>Shared list</h1>
+      <h1 id="public-error-heading">Shared list</h1>
       <p class="lede" id="public-error-lede">This is a read-only shared list. No Apple ID is required.</p>
       <p class="status error" id="public-error-status"></p>
-      <p class="share-footer">Shared with Save4Two</p>
+      <p class="share-footer">Shared with <a href="https://save4two.com" rel="noreferrer">Save4Two</a></p>
+      <button type="button" class="pair-code-tuck js-open-pair-code">Have a pair code? Open on desktop</button>
     </section>
 
     <section id="home-screen" class="hidden">
@@ -105,7 +158,7 @@
         <button class="btn btn-ghost" id="switch-pair" type="button">Switch list</button>
       </div>
       <p class="status" id="home-status"></p>
-      <p class="share-footer hidden" id="share-footer">Shared with Save4Two</p>
+      <p class="share-footer hidden" id="share-footer">Shared with <a href="https://save4two.com" rel="noreferrer">Save4Two</a></p>
     </section>
   </div>
 

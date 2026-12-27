@@ -8,6 +8,7 @@ const CONTAINER_ID = "iCloud.com.chrisfleck.ToDo42";
 const ENVIRONMENT = "production";
 const TOKEN_KEY = "save4two.ckApiToken";
 const PAIR_KEY = "save4two.pair";
+const APP_STORE_URL = "https://apps.apple.com/us/app/save4two/id6806054108";
 
 /** iOS ItemCategory.defaultTitle — used to ignore factory strings in CloudKit JSON. */
 const FACTORY_CATEGORY_TITLES = {
@@ -56,6 +57,8 @@ const state = {
   ckReady: false,
   preview: false,
   publicView: false,
+  creator: null,
+  creatorCategory: "all",
 };
 
 /** recordName values with a CloudKit write currently in flight. */
@@ -105,9 +108,23 @@ function applyServerItemRecord(record) {
 }
 
 function show(id) {
-  for (const screen of ["setup-screen", "auth-screen", "pair-screen", "public-error-screen", "home-screen"]) {
+  const screens = [
+    "landing-screen",
+    "creator-screen",
+    "save-screen",
+    "setup-screen",
+    "auth-screen",
+    "pair-screen",
+    "public-error-screen",
+    "home-screen",
+  ];
+  for (const screen of screens) {
     $(screen)?.classList.toggle("hidden", screen !== id);
   }
+  document.body.classList.toggle(
+    "creator-mode",
+    id === "creator-screen" || id === "save-screen" || id === "landing-screen"
+  );
 }
 
 function setStatus(id, message, kind = "") {
@@ -373,6 +390,9 @@ function parseItem(record) {
     imageURL: recordAssetURL(record),
     extraURLs: [],
     changeTag: recordChangeTagOf(record),
+    bookingURL: String(fieldValue(record, "bookingURL") || "").trim(),
+    bookingLabel: String(fieldValue(record, "bookingLabel") || "").trim(),
+    location: String(fieldValue(record, "location") || fieldValue(record, "placeLocality") || "").trim(),
   };
 }
 
@@ -1311,6 +1331,522 @@ async function startAuth() {
   }
 }
 
+function normalizeHandle(raw) {
+  return String(raw || "")
+    .trim()
+    .replace(/^\/+/, "")
+    .replace(/^@+/, "")
+    .toLowerCase();
+}
+
+function creatorHandleFromPath() {
+  const path = decodeURIComponent(location.pathname || "/");
+  const match = path.match(/\/@([^/]+)/);
+  return match ? normalizeHandle(match[1]) : "";
+}
+
+function isSaveRoute() {
+  const path = location.pathname.replace(/\/+$/, "") || "/";
+  return path === "/save";
+}
+
+function isDemoHandle(handle) {
+  return normalizeHandle(handle) === "preview";
+}
+
+function creatorPreviewRequested() {
+  return new URLSearchParams(location.search).get("preview") === "creator";
+}
+
+function demoCreator() {
+  return {
+    handle: "preview",
+    displayName: "Preview",
+    publicPairID: "demo-pair",
+    stay22AID: "",
+    amazonTag: "",
+    avatarURL: "assets/app-icon.png",
+  };
+}
+
+function demoItems() {
+  const photo = "assets/app-background.jpg";
+  return [
+    {
+      id: "demo-1",
+      title: "Loft dinner downtown",
+      urlString: "https://www.instagram.com/reel/preview1/",
+      notes: "Corner table if you can get it",
+      categoryRaw: "eats",
+      categories: ["eats"],
+      location: "Downtown loft · 8pm",
+      imageURL: photo,
+      bookingURL: "https://www.opentable.com/",
+      bookingLabel: "Reserve",
+      sortOrder: 1,
+    },
+    {
+      id: "demo-2",
+      title: "Beach cottage weekend",
+      urlString: "https://www.instagram.com/p/preview2/",
+      notes: "Walk to the water",
+      categoryRaw: "places",
+      categories: ["places"],
+      location: "Anna Maria Island",
+      imageURL: photo,
+      bookingURL: "https://www.airbnb.com/",
+      bookingLabel: "Book",
+      sortOrder: 2,
+    },
+    {
+      id: "demo-3",
+      title: "Sunset sail",
+      urlString: "https://www.instagram.com/reel/preview3/",
+      notes: "Bring a light jacket",
+      categoryRaw: "fun",
+      categories: ["fun"],
+      location: "St. Pete pier",
+      imageURL: photo,
+      bookingURL: "",
+      bookingLabel: "",
+      sortOrder: 3,
+    },
+    {
+      id: "demo-4",
+      title: "Weekend project kit",
+      urlString: "https://www.amazon.com/",
+      notes: "Everything in one box",
+      categoryRaw: "projects",
+      categories: ["projects"],
+      location: "Home",
+      imageURL: photo,
+      bookingURL: "https://www.amazon.com/",
+      bookingLabel: "Shop",
+      sortOrder: 4,
+    },
+    {
+      id: "demo-5",
+      title: "Pasta night",
+      urlString: "",
+      notes: "Sunday gravy, extra garlic",
+      categoryRaw: "recipe",
+      categories: ["recipe"],
+      location: "Sunday gravy, extra garlic",
+      imageURL: photo,
+      bookingURL: "",
+      bookingLabel: "",
+      sortOrder: 5,
+    },
+    {
+      id: "demo-6",
+      title: "Spa morning",
+      urlString: "https://www.instagram.com/reel/preview6/",
+      notes: "Book the couple’s room",
+      categoryRaw: "health",
+      categories: ["health"],
+      location: "Hyde Park",
+      imageURL: photo,
+      bookingURL: "https://example.com/spa",
+      bookingLabel: "View",
+      sortOrder: 6,
+    },
+  ].map((item) => ({
+    ...item,
+    chrisHearted: false,
+    deenaHearted: false,
+    isDone: false,
+    extraURLs: [],
+    recordName: `item-${item.id}`,
+  }));
+}
+
+function applyDemoCreator() {
+  state.preview = true;
+  state.publicView = true;
+  state.creator = demoCreator();
+  state.items = demoItems();
+  state.pairID = "demo-pair";
+  state.hostName = "Preview";
+  state.guestName = "";
+  state.creatorCategory = "all";
+}
+
+function parseCreatorHandle(record) {
+  const handle = normalizeHandle(
+    fieldValue(record, "handle") || String(record?.recordName || "").replace(/^handle-/i, "")
+  );
+  const publicPairID = String(fieldValue(record, "publicPairID") || fieldValue(record, "pairID") || "")
+    .replace(/^pair-/i, "")
+    .trim();
+  const avatar =
+    resolveAssetURL(record?.fields?.avatarAsset, `${record?.recordName || "avatar"}.jpg`) ||
+    resolveAssetURL(fieldValue(record, "avatarAsset"), `${record?.recordName || "avatar"}.jpg`) ||
+    "";
+  return {
+    handle,
+    displayName: String(fieldValue(record, "displayName") || "").trim(),
+    publicPairID,
+    stay22AID: String(fieldValue(record, "stay22AID") || "").trim(),
+    amazonTag: String(fieldValue(record, "amazonTag") || "").trim(),
+    avatarURL: avatar,
+  };
+}
+
+function creatorDisplayName() {
+  if (state.creator?.displayName) return state.creator.displayName;
+  if (state.creator?.handle) return `@${state.creator.handle}`;
+  return publicListTitle();
+}
+
+function creatorHandleLabel() {
+  return state.creator?.handle ? `@${state.creator.handle}` : creatorDisplayName();
+}
+
+function categoryPill(raw) {
+  return categoryTitle(raw).replace(/\s*4 Two$/i, "").trim() || categoryTitle(raw);
+}
+
+function isReelURL(url) {
+  return /(?:instagram\.com|instagram\.com\/stories)\/(?:reel|reels)\b|\/reel\//i.test(String(url || ""));
+}
+
+function inferVenueLabel(url, category) {
+  const u = String(url || "").toLowerCase();
+  if (/amazon|shop|store|etsy/.test(u) || category === "projects") return "Shop";
+  if (/opentable|resy|tock|reserve/.test(u) || category === "eats") return "Reserve";
+  if (/booking|hotels|airbnb|stay22|expedia|vrbo/.test(u) || category === "places") return "Book";
+  return "View";
+}
+
+function venueAction(item) {
+  const url = String(item?.bookingURL || "").trim();
+  if (!url) return null;
+  const base = String(item.bookingLabel || inferVenueLabel(url, item.categoryRaw)).replace(/\s*↗\s*$/u, "").trim() || "View";
+  return { url, label: `${base} ↗` };
+}
+
+function spotLine(item) {
+  return String(item.location || item.notes || "")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+function saveHandoffURL(item) {
+  const params = new URLSearchParams();
+  if (state.creator?.handle) params.set("handle", state.creator.handle);
+  else if (state.pairID) params.set("pair", state.pairID);
+  params.set("item", String(item.id || "").replace(/^item-/i, ""));
+  return `/save?${params.toString()}`;
+}
+
+function creatorBackHref() {
+  if (state.creator?.handle) return `/@${encodeURIComponent(state.creator.handle)}`;
+  if (state.inviteCode || state.pairID) {
+    const url = new URL("/", location.origin);
+    url.searchParams.set("view", state.inviteCode || state.pairID);
+    const title = publicViewTitleParam();
+    if (title) url.searchParams.set("title", title);
+    return `${url.pathname}${url.search}`;
+  }
+  return "/";
+}
+
+function creatorCategories() {
+  const present = new Set();
+  for (const item of state.items) {
+    for (const raw of item.categories || []) present.add(raw);
+    if (item.categoryRaw) present.add(item.categoryRaw);
+  }
+  return PAGES.flat().filter((raw) => present.has(raw));
+}
+
+function filteredCreatorItems() {
+  const cat = state.creatorCategory || "all";
+  const rows = ranked(state.items);
+  if (cat === "all") return rows;
+  return rows.filter((item) => item.categories.includes(cat) || item.categoryRaw === cat);
+}
+
+function renderCreatorTabs() {
+  const tabs = $("creator-tabs");
+  if (!tabs) return;
+  tabs.innerHTML = "";
+  const cats = ["all", ...creatorCategories()];
+  if (state.creatorCategory !== "all" && !cats.includes(state.creatorCategory)) {
+    state.creatorCategory = "all";
+  }
+  for (const raw of cats) {
+    const btn = document.createElement("button");
+    btn.type = "button";
+    btn.className = "creator-tab" + (raw === state.creatorCategory ? " active" : "");
+    btn.textContent = raw === "all" ? "All" : categoryPill(raw);
+    btn.addEventListener("click", () => {
+      state.creatorCategory = raw;
+      renderCreator();
+    });
+    tabs.appendChild(btn);
+  }
+}
+
+function renderSpotCard(item) {
+  const card = document.createElement("article");
+  card.className = "spot-card";
+  const href = itemLink(item);
+  const thumbTag = href ? "a" : "div";
+  const thumb = document.createElement(thumbTag);
+  thumb.className = "spot-thumb";
+  if (href) {
+    thumb.href = href;
+    thumb.target = "_blank";
+    thumb.rel = "noopener noreferrer";
+  }
+  if (item.imageURL) {
+    const img = photoElement(item.imageURL, "");
+    img.alt = item.title || "";
+    thumb.appendChild(img);
+  } else {
+    const fallback = document.createElement("div");
+    fallback.className = "thumb-fallback";
+    fallback.textContent = categoryIcon(item.categoryRaw);
+    thumb.appendChild(fallback);
+  }
+  if (isReelURL(item.urlString || href)) {
+    const pill = document.createElement("span");
+    pill.className = "reel-pill";
+    pill.textContent = "▶ Reel";
+    thumb.appendChild(pill);
+  }
+  card.appendChild(thumb);
+
+  const body = document.createElement("div");
+  body.className = "spot-body";
+  const venue = venueAction(item);
+  const line = spotLine(item);
+  body.innerHTML = `
+    <div class="spot-top">
+      <div class="spot-title">${escapeHTML(item.title || "Untitled")}</div>
+      <span class="spot-cat" style="background:${escapeAttr(CATEGORIES.find((c) => c.raw === item.categoryRaw)?.color || "var(--blue-deep)")}">${escapeHTML(categoryPill(item.categoryRaw))}</span>
+    </div>
+    <p class="spot-line">${escapeHTML(line)}</p>
+    <div class="spot-actions">
+      ${venue ? `<a class="btn-coral" href="${escapeAttr(venue.url)}" target="_blank" rel="noopener noreferrer">${escapeHTML(venue.label)}</a>` : ""}
+      <a class="btn-s42" href="${escapeAttr(saveHandoffURL(item))}">Save4Two</a>
+    </div>`;
+  card.appendChild(body);
+  return card;
+}
+
+function renderCreator() {
+  state.publicView = true;
+  show("creator-screen");
+  document.body.classList.add("public-view");
+  const handle = creatorHandleLabel();
+  document.title = handle;
+  $("creator-handle").textContent = handle;
+  const avatar = $("creator-avatar");
+  avatar.src = state.creator?.avatarURL || "assets/app-icon.png";
+  avatar.alt = handle;
+  const rows = filteredCreatorItems();
+  const count = rows.length;
+  $("creator-spots").textContent = `${count} spot${count === 1 ? "" : "s"}`;
+  renderCreatorTabs();
+  const list = $("creator-list");
+  list.innerHTML = "";
+  if (!rows.length) {
+    const empty = document.createElement("p");
+    empty.className = "creator-empty";
+    empty.textContent = "No public spots yet.";
+    list.appendChild(empty);
+  } else {
+    for (const item of rows) list.appendChild(renderSpotCard(item));
+  }
+  const claimHandle = state.creator?.handle ? `@${state.creator.handle}` : "Save4Two";
+  $("creator-claim").innerHTML = `Saved with <a href="https://save4two.com" rel="noreferrer">Save4Two</a>`;
+  $("creator-ftc").textContent = state.creator?.handle
+    ? `Some links may earn ${claimHandle} a commission at no extra cost to you.`
+    : "Some links may earn a commission at no extra cost to you.";
+}
+
+function renderSaveHandoff(item) {
+  show("save-screen");
+  document.body.classList.add("public-view");
+  document.title = item.title ? `${item.title} · Save4Two` : "Save4Two";
+  $("save-back").href = creatorBackHref();
+  const photo = $("save-photo");
+  const wrap = photo.closest(".save-photo-wrap");
+  if (item.imageURL) {
+    photo.src = item.imageURL;
+    photo.alt = item.title || "";
+    wrap?.classList.remove("hidden");
+  } else {
+    photo.removeAttribute("src");
+    wrap?.classList.add("hidden");
+  }
+  $("save-cat").textContent = categoryTitle(item.categoryRaw);
+  $("save-title").textContent = item.title || "Untitled";
+  $("save-line").textContent = spotLine(item);
+  $("save-credit").textContent = `From ${creatorHandleLabel()}`;
+  $("save-appstore").href = APP_STORE_URL;
+  const openApp = $("save-open-app");
+  const params = new URLSearchParams();
+  if (state.creator?.handle) params.set("handle", state.creator.handle);
+  else if (state.pairID) params.set("pair", state.pairID);
+  params.set("item", String(item.id || "").replace(/^item-/i, ""));
+  openApp.href = `save4two://save?${params.toString()}`;
+  openApp.classList.remove("hidden");
+  const links = $("save-links");
+  links.innerHTML = "";
+  const href = itemLink(item);
+  if (href) {
+    const a = document.createElement("a");
+    a.href = href;
+    a.target = "_blank";
+    a.rel = "noopener noreferrer";
+    a.textContent = isReelURL(href) ? "Watch Reel" : "Open post";
+    links.appendChild(a);
+  }
+  const venue = venueAction(item);
+  if (venue) {
+    const a = document.createElement("a");
+    a.href = venue.url;
+    a.target = "_blank";
+    a.rel = "noopener noreferrer";
+    a.textContent = venue.label;
+    links.appendChild(a);
+  }
+}
+
+function showCreatorError(title, message) {
+  document.body.classList.remove("creator-mode");
+  document.body.classList.add("public-view");
+  document.title = title || "Save4Two";
+  const heading = $("public-error-heading");
+  if (heading) heading.textContent = title || "Creator page";
+  const lede = $("public-error-lede");
+  if (lede) lede.textContent = "This is a public Save4Two page. No Apple ID is required.";
+  show("public-error-screen");
+  setStatus("public-error-status", message, "error");
+}
+
+function showLanding() {
+  state.publicView = false;
+  document.title = "Save4Two";
+  show("landing-screen");
+}
+
+function openPairCodeFlow() {
+  document.body.classList.remove("creator-mode", "public-view");
+  if (state.token) {
+    startAuth();
+    return;
+  }
+  show("pair-screen");
+  setStatus("pair-status", "");
+}
+
+async function ensurePublicCloudKit() {
+  if (!state.token) {
+    const err = new Error("NO_TOKEN");
+    throw err;
+  }
+  await configureCloudKit(state.token, { publicView: true });
+  try {
+    await ck().container.setUpAuth();
+  } catch {
+    // Public database reads can proceed without an Apple ID.
+  }
+}
+
+async function loadCreatorByHandle(handle) {
+  const key = normalizeHandle(handle);
+  if (isDemoHandle(key)) {
+    applyDemoCreator();
+    return;
+  }
+  await ensurePublicCloudKit();
+  const record = await fetchOne(`handle-${key}`);
+  const creator = parseCreatorHandle(record);
+  if (!creator.publicPairID) {
+    throw new Error("This creator has no public list yet.");
+  }
+  state.creator = creator;
+  await loadPair(creator.publicPairID, "");
+}
+
+async function startCreatorPage(handle) {
+  state.publicView = true;
+  applyBakedChrome();
+  const key = normalizeHandle(handle);
+  document.title = key ? `@${key}` : "Save4Two";
+  if (isDemoHandle(key) || creatorPreviewRequested()) {
+    applyDemoCreator();
+    renderCreator();
+    return;
+  }
+  try {
+    await loadCreatorByHandle(key);
+    renderCreator();
+    hydratePublicPhotos().then(() => {
+      if (state.publicView) renderCreator();
+    });
+  } catch (error) {
+    if (error?.message === "NO_TOKEN" || !state.token) {
+      showCreatorError(
+        `@${key}`,
+        `No public page for @${key} is available yet. Check the link, or try again later.`
+      );
+      return;
+    }
+    const message = friendlyError(error);
+    if (/not found|no record|NOT_FOUND/i.test(message) || /NOT_FOUND/i.test(String(error?.ckErrorCode || ""))) {
+      showCreatorError(`@${key}`, `No creator found for @${key}.`);
+      return;
+    }
+    showCreatorError(`@${key}`, message);
+  }
+}
+
+async function startSaveHandoff() {
+  applyBakedChrome();
+  const params = new URLSearchParams(location.search);
+  const handle = normalizeHandle(params.get("handle") || "");
+  const pair = String(params.get("pair") || "").replace(/^pair-/i, "").trim();
+  const itemID = String(params.get("item") || "").replace(/^item-/i, "").trim();
+  if (!itemID) {
+    showCreatorError("Save4Two", "This save link is missing an item.");
+    return;
+  }
+  try {
+    if (isDemoHandle(handle) || pair === "demo-pair" || creatorPreviewRequested()) {
+      applyDemoCreator();
+    } else if (handle) {
+      await loadCreatorByHandle(handle);
+    } else if (pair) {
+      await ensurePublicCloudKit();
+      state.creator = { handle: "", displayName: "", publicPairID: pair, avatarURL: "assets/app-icon.png" };
+      await loadPair(pair, "");
+    } else {
+      showCreatorError("Save4Two", "This save link needs a handle or pair id.");
+      return;
+    }
+    const item = state.items.find((row) => String(row.id).replace(/^item-/i, "") === itemID);
+    if (!item) {
+      showCreatorError("Save4Two", "That spot was not found on this public list.");
+      return;
+    }
+    renderSaveHandoff(item);
+  } catch (error) {
+    if (error?.message === "NO_TOKEN" || !state.token) {
+      showCreatorError(
+        "Save4Two",
+        "This save link can’t load the spot in the browser yet. Get Save4Two on the App Store, or try /@preview."
+      );
+      return;
+    }
+    showCreatorError("Save4Two", friendlyError(error));
+  }
+}
+
 function wire() {
   $("save-token").addEventListener("click", async () => {
     const token = sanitizeToken($("api-token").value);
@@ -1330,6 +1866,19 @@ function wire() {
   });
   $("open-pair").addEventListener("click", async () => {
     state.seat = $("seat").value;
+    const code = String($("pair-code").value || "").replace(/\D/g, "");
+    if (code.length !== 6) {
+      setStatus("pair-status", "Enter the 6-digit invite code from the iPhone.", "error");
+      return;
+    }
+    if (!state.token) {
+      setStatus(
+        "pair-status",
+        "This private list isn’t available in this browser yet. Public creator pages don’t need a pair code.",
+        "error"
+      );
+      return;
+    }
     $("open-pair").disabled = true;
     setStatus("pair-status", "Looking up the public pair records…");
     try {
@@ -1396,6 +1945,9 @@ function wire() {
   $("pair-code").addEventListener("input", (event) => {
     event.target.value = event.target.value.replace(/\D/g, "").slice(0, 6);
   });
+  document.querySelectorAll(".js-open-pair-code").forEach((btn) => {
+    btn.addEventListener("click", openPairCodeFlow);
+  });
 }
 
 function showPublicError(message) {
@@ -1429,9 +1981,7 @@ async function startPublicView(raw) {
   if (titleHint) document.title = titleHint;
 
   if (!state.token) {
-    showPublicError(
-      "This shared list isn’t available yet: the host still needs a CloudKit web API token in config.js. No Apple ID sign-in is used for public view."
-    );
+    showPublicError("This shared list isn’t available. Check the link, or ask the owner for a new one.");
     return;
   }
 
@@ -1457,10 +2007,16 @@ async function startPublicView(raw) {
       state.category = publicCategoryRaws()[0];
       state.page = CATEGORIES.find((c) => c.raw === state.category)?.page || 0;
     }
-    renderHome();
-    setStatus("home-status", "", "");
+    state.creator = state.creator || {
+      handle: "",
+      displayName: publicListTitle(),
+      publicPairID: state.pairID,
+      avatarURL: "assets/app-icon.png",
+    };
+    state.creatorCategory = "all";
+    renderCreator();
     hydratePublicPhotos().then(() => {
-      if (state.publicView) renderHome();
+      if (state.publicView) renderCreator();
     });
   } catch (error) {
     const message = friendlyError(error);
@@ -1505,6 +2061,15 @@ async function boot() {
   fillAddCategories();
   if (hasBakedToken()) applyBakedChrome();
   state.token = sanitizeToken(readToken());
+  if (isSaveRoute()) {
+    await startSaveHandoff();
+    return;
+  }
+  const pathHandle = creatorHandleFromPath();
+  if (pathHandle || creatorPreviewRequested()) {
+    await startCreatorPage(pathHandle || "preview");
+    return;
+  }
   if (publicViewParam()) {
     await startPublicView(publicViewParam());
     return;
@@ -1517,15 +2082,7 @@ async function boot() {
     show("setup-screen");
     return;
   }
-  if (state.token) {
-    await startAuth();
-  } else {
-    show("setup-screen");
-    setStatus(
-      "setup-status",
-      "Missing config.js with a CloudKit web API token. Copy config.example.js to config.js, paste the token, and deploy again."
-    );
-  }
+  showLanding();
 }
 
 boot();
