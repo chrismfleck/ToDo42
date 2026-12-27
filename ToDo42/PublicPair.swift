@@ -62,6 +62,10 @@ enum PublicPairIdentity {
             .joined(separator: " & ")
     }
 
+    static func creatorURL(handle: String) -> URL? {
+        CreatorHandle.pageURL(for: handle)
+    }
+
     static func viewURL(code: String, namesTitle: String = "") -> URL? {
         var comps = URLComponents(string: viewBase)
         var items = [URLQueryItem(name: "view", value: code)]

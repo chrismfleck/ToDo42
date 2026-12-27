@@ -73,6 +73,10 @@ final class PairSession {
     var partnerName = ""
     /// Partner mobile for “Also text to partner” in the Share Extension.
     var partnerPhone = ""
+    /// Public creator @handle for this private pair (lowercase, no @).
+    var creatorHandle = ""
+    var stay22AID = ""
+    var amazonTag = ""
     var statusMessage = ""
     var isBusy = false
     /// Known pairs on this phone (including the active one once persisted).
@@ -98,6 +102,9 @@ final class PairSession {
     private let activePairAppGroupKey = "todo42.activePairID"
     /// Must match Share Extension `PartnerTextHandoff` App Group key.
     private let partnerPhoneAppGroupKey = "todo42.partnerPhone"
+    private let creatorHandleKeyPrefix = "todo42.creatorHandle."
+    private let stay22KeyPrefix = "todo42.stay22AID."
+    private let amazonTagKeyPrefix = "todo42.amazonTag."
 
     var isPaired: Bool { pairID != nil && role != nil }
     var isApplyingRemote = false
@@ -168,6 +175,7 @@ final class PairSession {
         if defaults.bool(forKey: joinedAsGuestKey), role != .deena, pairID != nil {
             becomePartner(swapIdentity: role == .chris || role == nil)
         }
+        loadCreatorProfile()
         mirrorActivePairToAppGroup()
     }
 
@@ -185,6 +193,7 @@ final class PairSession {
         partnerName = ""
         partnerPhone = ""
         statusMessage = ""
+        loadCreatorProfile()
         persistLocal()
     }
 
@@ -205,6 +214,9 @@ final class PairSession {
     }
 
     var publicViewURL: URL? {
+        if let creator = publicCreatorURL {
+            return creator
+        }
         guard let code = publicInviteCode else { return nil }
         return PublicPairIdentity.viewURL(
             code: code,
@@ -213,6 +225,15 @@ final class PairSession {
                 partnerName: trimmedPartnerName
             )
         )
+    }
+
+    var publicCreatorURL: URL? {
+        CreatorHandle.pageURL(for: creatorHandle)
+    }
+
+    var publicCreatorHandleLabel: String {
+        let handle = CreatorHandle.normalize(creatorHandle)
+        return handle.isEmpty ? "" : "@\(handle)"
     }
 
     func switchToPair(_ id: String) {
@@ -312,10 +333,27 @@ final class PairSession {
         defaults.set(myName, forKey: myNameKey)
         defaults.set(partnerName, forKey: partnerNameKey)
         defaults.set(partnerPhone, forKey: partnerPhoneKey)
+        persistCreatorProfile()
         if let data = try? JSONEncoder().encode(savedPairs) {
             defaults.set(data, forKey: savedPairsKey)
         }
         mirrorActivePairToAppGroup()
+    }
+
+    private func creatorKey(_ prefix: String) -> String {
+        prefix + (pairID ?? "none")
+    }
+
+    func loadCreatorProfile() {
+        creatorHandle = defaults.string(forKey: creatorKey(creatorHandleKeyPrefix)) ?? ""
+        stay22AID = defaults.string(forKey: creatorKey(stay22KeyPrefix)) ?? ""
+        amazonTag = defaults.string(forKey: creatorKey(amazonTagKeyPrefix)) ?? ""
+    }
+
+    func persistCreatorProfile() {
+        defaults.set(CreatorHandle.normalize(creatorHandle), forKey: creatorKey(creatorHandleKeyPrefix))
+        defaults.set(stay22AID.trimmingCharacters(in: .whitespacesAndNewlines), forKey: creatorKey(stay22KeyPrefix))
+        defaults.set(amazonTag.trimmingCharacters(in: .whitespacesAndNewlines), forKey: creatorKey(amazonTagKeyPrefix))
     }
 
     func headPairKey(for pairID: String? = nil) -> String {
@@ -375,6 +413,7 @@ final class PairSession {
         partnerName = profile.partnerName
         partnerPhone = profile.partnerPhone
         statusMessage = ""
+        loadCreatorProfile()
     }
 
     private func syncActiveFromSavedPairsIfNeeded() {
@@ -636,11 +675,25 @@ final class CloudSync {
         "itemID", "pairID", "title", "urlString", "notes", "categoryRaw",
         "chrisHearted", "deenaHearted", "isDone", "sortOrder",
         "createdAt", "updatedAt", "lastEditor", "notifyKind", "image",
+        "bookingURL", "bookingLabel",
     ]
 
     private static let productionPairKeys: Set<String> = [
         "itemIDs", "hostName", "guestName", "createdAt",
     ]
+
+    private static let productionHandleKeys: Set<String> = [
+        "handle", "publicPairID", "publicInviteCode", "displayName",
+        "avatarAsset", "stay22AID", "amazonTag",
+    ]
+
+    private static func allowedKeys(for recordType: String) -> Set<String> {
+        switch recordType {
+        case "TDPair": return productionPairKeys
+        case "TDCreatorHandle": return productionHandleKeys
+        default: return productionItemKeys
+        }
+    }
 
     private func saveOverwriting(_ record: CKRecord) async throws {
         // changedKeys avoids re-sending unknown server fields. On rejection,
@@ -649,9 +702,7 @@ final class CloudSync {
             try await performSaveOverwriting(record, policy: .changedKeys)
             return
         } catch let error as CKError where error.code == .invalidArguments || error.code == .partialFailure {
-            let allowed = record.recordType == "TDPair"
-                ? Self.productionPairKeys
-                : Self.productionItemKeys
+            let allowed = Self.allowedKeys(for: record.recordType)
             let slim = (try? Self.systemFieldCopy(of: record))
                 ?? CKRecord(recordType: record.recordType, recordID: record.recordID)
             for key in allowed {
@@ -2453,6 +2504,8 @@ final class CloudSync {
         record["createdAt"] = item.createdAt
         record["updatedAt"] = item.updatedAt ?? item.createdAt
         record["lastEditor"] = item.lastEditor
+        record["bookingURL"] = item.bookingURL
+        record["bookingLabel"] = item.bookingLabel
         // Do not write isPublic / publicItemID. Production schema does not have
         // them yet; a failed save + retry counts toward CloudKit error-rate
         // mitigation and then heart saves start failing.
@@ -2614,6 +2667,12 @@ final class CloudSync {
         }
         if let publicItemID = record["publicItemID"] as? String, !publicItemID.isEmpty {
             item.publicItemID = publicItemID
+        }
+        if let bookingURL = record["bookingURL"] as? String {
+            item.bookingURL = bookingURL
+        }
+        if let bookingLabel = record["bookingLabel"] as? String {
+            item.bookingLabel = bookingLabel
         }
         if let asset = record["image"] as? CKAsset, let url = asset.fileURL,
            let data = try? Data(contentsOf: url), data.count < 8_000_000 {
@@ -2930,7 +2989,7 @@ final class CloudSync {
     }
 
     func ensureHiddenPublicPair(modelContext: ModelContext? = nil) async {
-        guard PairSession.shared.isPaired, let privateID = PairSession.shared.pairID else { return }
+        guard let privateID = PairSession.shared.pairID else { return }
         await enqueue {
             do {
                 try await self.ensureiCloud()
@@ -2939,6 +2998,7 @@ final class CloudSync {
                 if let modelContext {
                     await self.publishAllPublicItems(in: modelContext, privatePairID: privateID)
                 }
+                await self.pushCreatorHandleIfNeeded()
                 PairSession.shared.statusMessage = ""
             } catch {
                 PairSession.shared.statusMessage = Self.friendlyMessage(error)
@@ -3174,6 +3234,8 @@ final class CloudSync {
         record["createdAt"] = item.createdAt
         record["updatedAt"] = item.updatedAt ?? item.createdAt
         record["lastEditor"] = item.lastEditor
+        record["bookingURL"] = item.bookingURL
+        record["bookingLabel"] = item.bookingLabel
         // Do not use notifyKind "add" — that is a private-list signal. A clone
         // marked add was accepted as a new private item and undid hearts.
         record["notifyKind"] = ""
@@ -3328,6 +3390,148 @@ final class CloudSync {
         guard noticeLog.shouldPost(key) else { return false }
         UserDefaults.standard.set(noticeLog.keys, forKey: Self.noticeLogKey)
         return true
+    }
+
+    func claimCreatorHandle(_ raw: String) async throws {
+        try await ensureiCloud()
+        let handle = CreatorHandle.normalize(raw)
+        guard CreatorHandle.isValid(handle), let recordName = CreatorHandle.recordName(for: handle) else {
+            throw SyncError.message("Use letters, numbers, dots, underscores, or hyphens. 2–30 characters.")
+        }
+        if PairSession.shared.pairID == nil {
+            _ = try await createInvite()
+        }
+        guard let privateID = PairSession.shared.pairID else {
+            throw SyncError.message("Couldn't start a public page. Try again.")
+        }
+        let publicID = try await bootstrapHiddenPublicPair(privatePairID: privateID).pairID
+        let recordID = CKRecord.ID(recordName: recordName)
+        if let existing = try? await database.record(for: recordID) {
+            let owner = (existing["publicPairID"] as? String ?? "")
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+            if !owner.isEmpty, owner.caseInsensitiveCompare(publicID) != .orderedSame {
+                throw SyncError.message("@\(handle) is already taken.")
+            }
+        }
+        let previous = CreatorHandle.normalize(PairSession.shared.creatorHandle)
+        try await writeCreatorHandleRecord(handle: handle, publicPairID: publicID, privatePairID: privateID)
+        if !previous.isEmpty, previous != handle,
+           let oldName = CreatorHandle.recordName(for: previous) {
+            await releaseCreatorHandleIfOwned(recordName: oldName, publicPairID: publicID)
+        }
+        PairSession.shared.creatorHandle = handle
+        PairSession.shared.persistCreatorProfile()
+        PairSession.shared.persistLocal()
+    }
+
+    func saveCreatorAffiliateFields() async {
+        guard let privateID = PairSession.shared.pairID else { return }
+        PairSession.shared.persistCreatorProfile()
+        let handle = CreatorHandle.normalize(PairSession.shared.creatorHandle)
+        guard !handle.isEmpty else { return }
+        let publicID = PublicPairIdentity.pairID(for: privateID)
+        try? await writeCreatorHandleRecord(handle: handle, publicPairID: publicID, privatePairID: privateID)
+    }
+
+    private func pushCreatorHandleIfNeeded() async {
+        let handle = CreatorHandle.normalize(PairSession.shared.creatorHandle)
+        guard !handle.isEmpty, let privateID = PairSession.shared.pairID else { return }
+        let publicID = PublicPairIdentity.pairID(for: privateID)
+        try? await writeCreatorHandleRecord(handle: handle, publicPairID: publicID, privatePairID: privateID)
+    }
+
+    private func writeCreatorHandleRecord(handle: String, publicPairID: String, privatePairID: String) async throws {
+        guard let recordName = CreatorHandle.recordName(for: handle) else { return }
+        let recordID = CKRecord.ID(recordName: recordName)
+        var record = (try? await database.record(for: recordID))
+            ?? CKRecord(recordType: "TDCreatorHandle", recordID: recordID)
+        record["handle"] = handle
+        record["publicPairID"] = publicPairID
+        record["publicInviteCode"] = PublicPairIdentity.storedInviteCode(for: privatePairID) ?? ""
+        let display = PublicPairIdentity.namesTitle(
+            myName: PairSession.shared.trimmedMyName,
+            partnerName: PairSession.shared.trimmedPartnerName
+        )
+        record["displayName"] = display.isEmpty ? handle : display
+        record["stay22AID"] = PairSession.shared.stay22AID.trimmingCharacters(in: .whitespacesAndNewlines)
+        record["amazonTag"] = PairSession.shared.amazonTag.trimmingCharacters(in: .whitespacesAndNewlines)
+        try await saveOverwriting(record)
+    }
+
+    private func releaseCreatorHandleIfOwned(recordName: String, publicPairID: String) async {
+        let recordID = CKRecord.ID(recordName: recordName)
+        guard let existing = try? await database.record(for: recordID) else { return }
+        let owner = (existing["publicPairID"] as? String ?? "")
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        guard owner.caseInsensitiveCompare(publicPairID) == .orderedSame else { return }
+        try? await database.deleteRecord(withID: recordID)
+    }
+
+    func fetchPublicSpot(_ link: SaveInboundLink) async throws -> PublicSpot {
+        try await ensureiCloud()
+        var publicPairID = link.pairID
+        var handle = CreatorHandle.normalize(link.handle)
+        if !handle.isEmpty, let recordName = CreatorHandle.recordName(for: handle) {
+            guard let record = try? await database.record(for: CKRecord.ID(recordName: recordName)) else {
+                throw SyncError.message("No public page for @\(handle).")
+            }
+            publicPairID = (record["publicPairID"] as? String ?? "")
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+            if handle.isEmpty {
+                handle = (record["handle"] as? String ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+            }
+        }
+        guard !publicPairID.isEmpty else {
+            throw SyncError.message("That save link is missing a public list.")
+        }
+        let itemID = link.itemID.replacingOccurrences(of: "^item-", with: "", options: .regularExpression)
+        let recordID = CKRecord.ID(recordName: "item-\(itemID)")
+        guard let item = try? await database.record(for: recordID) else {
+            throw SyncError.message("That spot was not found.")
+        }
+        let remotePair = (item["pairID"] as? String ?? "")
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        if !remotePair.isEmpty, remotePair.caseInsensitiveCompare(publicPairID) != .orderedSame {
+            throw SyncError.message("That spot was not found on this public list.")
+        }
+        var imageData: Data?
+        if let asset = item["image"] as? CKAsset, let url = asset.fileURL,
+           let data = try? Data(contentsOf: url), data.count < 8_000_000 {
+            imageData = data
+        }
+        return PublicSpot(
+            id: itemID,
+            title: (item["title"] as? String ?? "").trimmingCharacters(in: .whitespacesAndNewlines),
+            notes: item["notes"] as? String ?? "",
+            categoryRaw: item["categoryRaw"] as? String ?? "places",
+            urlString: item["urlString"] as? String ?? "",
+            bookingURL: item["bookingURL"] as? String ?? "",
+            bookingLabel: item["bookingLabel"] as? String ?? "",
+            imageData: imageData,
+            handle: handle,
+            publicPairID: publicPairID
+        )
+    }
+
+    func savePublicSpotToMyList(_ spot: PublicSpot, modelContext: ModelContext) async throws {
+        if PairSession.shared.pairID == nil {
+            _ = try await createInvite()
+        }
+        let title = spot.title.isEmpty ? "Saved spot" : spot.title
+        let item = TodoItem(
+            title: title,
+            category: ItemCategory.parse(spot.categoryRaw).first ?? .places,
+            categories: ItemCategory.parse(spot.categoryRaw),
+            urlString: spot.urlString.isEmpty ? nil : spot.urlString,
+            imageData: spot.imageData,
+            notes: spot.notes,
+            pairID: PairSession.shared.pairID
+        )
+        item.bookingURL = spot.bookingURL
+        item.bookingLabel = spot.bookingLabel
+        modelContext.insert(item)
+        try? modelContext.save()
+        PairSession.shared.noteLocalEdit(item, kind: "add")
     }
 }
 

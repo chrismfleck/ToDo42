@@ -202,6 +202,10 @@ final class TodoItem {
     var isPublic: Bool = false
     /// Clone item UUID on the hidden public pair. Empty when private.
     var publicItemID: String = ""
+    /// Optional venue / affiliate link shown on the public creator page.
+    var bookingURL: String = ""
+    /// Button label for `bookingURL` (Reserve, Book, Shop, View).
+    var bookingLabel: String = ""
 
     init(
         title: String,

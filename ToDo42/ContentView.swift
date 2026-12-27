@@ -435,6 +435,7 @@ struct ContentView: View {
     @State private var reorderDrag: ReorderDrag?
     @State private var rowHeights: [UUID: CGFloat] = [:]
     @State private var syncPollTask: Task<Void, Never>?
+    @State private var pendingSaveInbound: SaveInboundLink?
 
     private static let hasLeftListEditKey = "todo42.hasLeftListEditMode"
     private static let headerIconHit: CGFloat = 44
@@ -563,6 +564,10 @@ struct ContentView: View {
                 .environment(CategoryNames.shared)
                 .environment(HomeBase.shared)
         }
+        .sheet(item: $pendingSaveInbound) { link in
+            SaveInboundSheet(link: link)
+                .environment(PairSession.shared)
+        }
         .onAppear {
             ItemStore.migrateUnscopedItems(in: modelContext, to: pairSession.pairID)
             ItemStore.purgeBlankTitleGhosts(in: modelContext)
@@ -603,8 +608,11 @@ struct ContentView: View {
             startSyncPolling()
         }
         .onOpenURL { url in
-            guard let itemID = ItemOpenLink.itemID(from: url) else { return }
-            openLinkedItem(itemID)
+            handleInboundURL(url)
+        }
+        .onContinueUserActivity(NSUserActivityTypeBrowsingWeb) { activity in
+            guard let url = activity.webpageURL else { return }
+            handleInboundURL(url)
         }
         .onReceive(NotificationCenter.default.publisher(for: .todo42OpenItem)) { note in
             guard let itemID = note.object as? UUID else { return }
@@ -1011,6 +1019,15 @@ struct ContentView: View {
         if let cat = PairSession.shared.takeRevealCategory() {
             selectCategory(cat)
         }
+    }
+
+    private func handleInboundURL(_ url: URL) {
+        if let inbound = SaveInboundLink.parse(url) {
+            pendingSaveInbound = inbound
+            return
+        }
+        guard let itemID = ItemOpenLink.itemID(from: url) else { return }
+        openLinkedItem(itemID)
     }
 
     /// Open the item named by a notification link. If it has not synced in yet,
@@ -1658,6 +1675,8 @@ struct ItemDetailView: View {
     @State private var draftTitle = ""
     @State private var draftLink = ""
     @State private var draftNotes = ""
+    @State private var draftBookingURL = ""
+    @State private var draftBookingLabel = ""
     @State private var photoItem: PhotosPickerItem?
     @State private var placeCaption: String?
     @State private var isApplyingPhoto = false
@@ -1785,6 +1804,21 @@ struct ItemDetailView: View {
                             .lineLimit(3...20)
                             .padding(12)
                             .appCard(cornerRadius: 12, scheme: colorScheme)
+
+                        labeledField("Venue / shop link (optional)") {
+                            TextField("https://", text: $draftBookingURL)
+                                .textInputAutocapitalization(.never)
+                                .keyboardType(.URL)
+                                .autocorrectionDisabled()
+                                .padding(12)
+                                .appCard(cornerRadius: 12, scheme: colorScheme)
+                        }
+                        labeledField("Button label") {
+                            TextField("Reserve, Book, Shop, View", text: $draftBookingLabel)
+                                .textInputAutocapitalization(.words)
+                                .padding(12)
+                                .appCard(cornerRadius: 12, scheme: colorScheme)
+                        }
                     } else if !item.notes.isEmpty {
                         LockedText(
                             text: item.notes,
@@ -2261,6 +2295,8 @@ struct ItemDetailView: View {
         draftTitle = item.title
         draftLink = item.urlString ?? ""
         draftNotes = item.notes
+        draftBookingURL = item.bookingURL
+        draftBookingLabel = item.bookingLabel
         withAnimation(.easeInOut(duration: 0.2)) {
             isEditing = true
         }
@@ -2282,6 +2318,13 @@ struct ItemDetailView: View {
         } else {
             item.urlString = OpenableURL.from(trimmedLink)?.absoluteString ?? trimmedLink
         }
+        let booking = draftBookingURL.trimmingCharacters(in: .whitespacesAndNewlines)
+        if booking.isEmpty {
+            item.bookingURL = ""
+        } else {
+            item.bookingURL = OpenableURL.from(booking)?.absoluteString ?? booking
+        }
+        item.bookingLabel = draftBookingLabel.trimmingCharacters(in: .whitespacesAndNewlines)
         PairSession.shared.noteLocalEdit(item, kind: "edit")
         withAnimation(.easeInOut(duration: 0.2)) {
             isEditing = false
@@ -2399,6 +2442,8 @@ struct AddItemView: View {
     @State private var title = ""
     @State private var urlString = ""
     @State private var notes = ""
+    @State private var bookingURL = ""
+    @State private var bookingLabel = ""
     @State private var selectedCategories: Set<ItemCategory> = [.places]
     @State private var photoItem: PhotosPickerItem?
     @State private var photoData: Data?
@@ -2518,6 +2563,11 @@ struct AddItemView: View {
                         .lineLimit(1...4)
                     TextField("Notes", text: $notes, axis: .vertical)
                         .lineLimit(3...6)
+                    TextField("Venue / shop link (optional)", text: $bookingURL)
+                        .textInputAutocapitalization(.never)
+                        .keyboardType(.URL)
+                        .autocorrectionDisabled()
+                    TextField("Button label (Reserve, Book…)", text: $bookingLabel)
                     CategoryPickerGrid(selection: $selectedCategories, compact: true)
                 } header: {
                     Text("Details")
@@ -2761,6 +2811,9 @@ struct AddItemView: View {
             sortOrder: nextSortOrder,
             pairID: PairSession.shared.pairID
         )
+        let booking = bookingURL.trimmingCharacters(in: .whitespacesAndNewlines)
+        item.bookingURL = booking.isEmpty ? "" : (OpenableURL.from(booking)?.absoluteString ?? booking)
+        item.bookingLabel = bookingLabel.trimmingCharacters(in: .whitespacesAndNewlines)
         item.isPublic = makePublic
         if makePublic, let pairID = PairSession.shared.pairID {
             item.publicItemID = PublicPairIdentity.cloneItemID(

@@ -15,6 +15,8 @@ struct PairingView: View {
     @State private var myHeadPicker: PhotosPickerItem?
     @State private var partnerHeadPicker: PhotosPickerItem?
     @State private var restorePhase: RestorePhase = .idle
+    @State private var handleDraft = ""
+    @State private var showCreatorShare = false
     @Bindable private var desktopInbox = DesktopInboxStore.shared
 
     private enum RestorePhase: Equatable {
@@ -38,9 +40,11 @@ struct PairingView: View {
                         pairsListCard
                     }
                     namesCard
+                    if !session.isComposingNewPair {
+                        publicListCard
+                    }
                     if session.isPaired, !session.isComposingNewPair {
                         connectedCard
-                        publicListCard
                         desktopLinkCard
                     }
                     if showInviteJoin {
@@ -81,11 +85,20 @@ struct PairingView: View {
                     ShareSheet(text: CloudSync.shared.inviteText(code: code))
                 }
             }
+            .sheet(isPresented: $showCreatorShare) {
+                if let url = session.publicCreatorURL {
+                    ShareSheet(text: url.absoluteString)
+                }
+            }
+            .onAppear {
+                handleDraft = session.creatorHandle
+            }
             .onDisappear {
                 if session.isComposingNewPair {
                     session.cancelComposePair()
                 }
                 session.persist()
+                Task { await CloudSync.shared.saveCreatorAffiliateFields() }
             }
         }
         .tint(Palette.brandBlue(colorScheme))
@@ -447,29 +460,18 @@ struct PairingView: View {
 
     private var publicListCard: some View {
         pairCard {
-            cardTitle("Public list", icon: "globe", tint: Palette.brandBlue(colorScheme))
-            Text("Only items you mark public appear here. The shared list and partner hearts stay private.")
+            cardTitle("Creator page", icon: "globe", tint: Palette.brandBlue(colorScheme))
+            Text("Publish a public page even without a partner. Only items you mark public appear there.")
                 .font(.caption)
                 .foregroundStyle(.secondary)
-            if let url = session.publicViewURL {
-                Text(url.absoluteString)
-                    .font(.footnote.weight(.semibold))
-                    .foregroundStyle(.primary)
-                    .textSelection(.enabled)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .padding(.vertical, 4)
-                    .accessibilityLabel("Public list link")
-            } else {
-                Text("Preparing public link… keep this page open a moment.")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-            }
+            pairField("@handle", text: $handleDraft)
+                .textInputAutocapitalization(.never)
+                .autocorrectionDisabled()
+                .keyboardType(.asciiCapable)
             Button {
-                guard let url = session.publicViewURL else { return }
-                UIPasteboard.general.string = url.absoluteString
-                session.statusMessage = "Public list link copied."
+                Task { await claimHandle() }
             } label: {
-                Text("Copy link")
+                Text(session.creatorHandle.isEmpty ? "Claim handle" : "Update handle")
                     .font(.subheadline.weight(.semibold))
                     .frame(maxWidth: .infinity)
                     .padding(.vertical, 10)
@@ -477,11 +479,58 @@ struct PairingView: View {
                     .background(softButtonFill, in: Capsule())
             }
             .buttonStyle(.plain)
-            .disabled(session.publicViewURL == nil)
-            .accessibilityLabel("Copy public list link")
+            .disabled(session.isBusy)
+            .accessibilityLabel("Claim or update creator handle")
+            if let url = session.publicCreatorURL {
+                Text(url.absoluteString)
+                    .font(.footnote.weight(.semibold))
+                    .foregroundStyle(.primary)
+                    .textSelection(.enabled)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.vertical, 4)
+                    .accessibilityLabel("Public creator page")
+                HStack(spacing: 8) {
+                    Button {
+                        UIPasteboard.general.string = url.absoluteString
+                        session.statusMessage = "Creator page copied."
+                    } label: {
+                        Text("Copy")
+                            .font(.subheadline.weight(.semibold))
+                            .frame(maxWidth: .infinity)
+                            .padding(.vertical, 10)
+                            .foregroundStyle(Palette.brandBlue(colorScheme))
+                            .background(softButtonFill, in: Capsule())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("Copy creator page link")
+                    Button {
+                        showCreatorShare = true
+                    } label: {
+                        Text("Share")
+                            .font(.subheadline.weight(.semibold))
+                            .frame(maxWidth: .infinity)
+                            .padding(.vertical, 10)
+                            .foregroundStyle(Palette.brandBlue(colorScheme))
+                            .background(softButtonFill, in: Capsule())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("Share creator page link")
+                }
+            }
+            pairField("Stay22 affiliate ID (optional)", text: stay22Binding)
+                .textInputAutocapitalization(.never)
+                .autocorrectionDisabled()
+            pairField("Amazon tag (optional)", text: amazonBinding)
+                .textInputAutocapitalization(.never)
+                .autocorrectionDisabled()
         }
         .task {
-            await CloudSync.shared.ensureHiddenPublicPair(modelContext: modelContext)
+            if session.pairID != nil {
+                await CloudSync.shared.ensureHiddenPublicPair(modelContext: modelContext)
+            }
+            if handleDraft.isEmpty {
+                handleDraft = session.creatorHandle
+            }
         }
     }
 
@@ -645,6 +694,39 @@ struct PairingView: View {
 
     private var softButtonFill: Color {
         Palette.brandBlue(colorScheme).opacity(Palette.isDark(colorScheme) ? 0.22 : 0.12)
+    }
+
+    private var stay22Binding: Binding<String> {
+        Binding(
+            get: { session.stay22AID },
+            set: {
+                session.stay22AID = $0
+                session.persistCreatorProfile()
+            }
+        )
+    }
+
+    private var amazonBinding: Binding<String> {
+        Binding(
+            get: { session.amazonTag },
+            set: {
+                session.amazonTag = $0
+                session.persistCreatorProfile()
+            }
+        )
+    }
+
+    private func claimHandle() async {
+        errorText = ""
+        session.isBusy = true
+        defer { session.isBusy = false }
+        do {
+            try await CloudSync.shared.claimCreatorHandle(handleDraft)
+            handleDraft = session.creatorHandle
+            session.statusMessage = session.publicCreatorURL.map { "Public page: \($0.absoluteString)" } ?? "Handle saved."
+        } catch {
+            errorText = error.localizedDescription
+        }
     }
 
     private var myNameBinding: Binding<String> {
