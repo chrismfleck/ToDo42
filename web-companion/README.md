@@ -145,6 +145,8 @@ Invite codes are 6 digits in the **public** database. Treat the API token like a
 python3 web-companion/preview-server.py
 ```
 
+If 4173 is already in use, the script picks the next free port and prints the URLs. To force a port: `python3 web-companion/preview-server.py 8787`.
+
 Then:
 
 ```

@@ -25,10 +25,24 @@ class Handler(SimpleHTTPRequestHandler):
         return super().do_GET()
 
 
+def bind_server(start_port):
+    port = start_port
+    last_error = None
+    for _ in range(20):
+        try:
+            return ThreadingHTTPServer(("127.0.0.1", port), Handler), port
+        except OSError as error:
+            last_error = error
+            port += 1
+    raise OSError(f"No free port in {start_port}–{start_port + 19}: {last_error}") from last_error
+
+
 def main():
-    port = int(sys.argv[1]) if len(sys.argv) > 1 else 4173
-    server = ThreadingHTTPServer(("127.0.0.1", port), Handler)
-    print(f"http://127.0.0.1:{port}/?preview=creator")
+    start = int(sys.argv[1]) if len(sys.argv) > 1 else 4173
+    server, port = bind_server(start)
+    if port != start:
+        print(f"port {start} busy, using {port}", file=sys.stderr)
+    print(f"http://127.0.0.1:{port}/")
     print(f"http://127.0.0.1:{port}/@preview")
     print(f"http://127.0.0.1:{port}/save?handle=preview&item=demo-1")
     server.serve_forever()
