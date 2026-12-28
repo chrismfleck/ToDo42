@@ -1420,14 +1420,14 @@ function demoItems() {
       categories: ["projects"],
       location: "Home",
       imageURL: photo,
-      bookingURL: "https://www.amazon.com/",
-      bookingLabel: "Shop",
+      bookingURL: "",
+      bookingLabel: "",
       sortOrder: 4,
     },
     {
       id: "demo-5",
       title: "Pasta night",
-      urlString: "",
+      urlString: "https://www.seriouseats.com/",
       notes: "Sunday gravy, extra garlic",
       categoryRaw: "recipe",
       categories: ["recipe"],
@@ -1510,6 +1510,24 @@ function isReelURL(url) {
   return /(?:instagram\.com|instagram\.com\/stories)\/(?:reel|reels)\b|\/reel\//i.test(String(url || ""));
 }
 
+function isSocialURL(url) {
+  const raw = String(url || "").trim();
+  if (!raw) return false;
+  try {
+    const host = new URL(raw, "https://example.com").hostname.replace(/^www\./i, "").toLowerCase();
+    return (
+      host === "instagram.com" ||
+      host.endsWith(".instagram.com") ||
+      host === "instagr.am" ||
+      host.endsWith(".instagr.am") ||
+      host === "tiktok.com" ||
+      host.endsWith(".tiktok.com")
+    );
+  } catch {
+    return /(?:^|\/\/)(?:www\.)?(?:instagram\.com|instagr\.am|tiktok\.com)\b/i.test(raw);
+  }
+}
+
 function inferVenueLabel(url, category) {
   const u = String(url || "").toLowerCase();
   if (/amazon|shop|store|etsy/.test(u) || category === "projects") return "Shop";
@@ -1519,7 +1537,12 @@ function inferVenueLabel(url, category) {
 }
 
 function venueAction(item) {
-  const url = String(item?.bookingURL || "").trim();
+  const booking = String(item?.bookingURL || "").trim();
+  let url = booking;
+  if (!url) {
+    const fallback = itemLink(item);
+    if (fallback && !isSocialURL(fallback)) url = fallback;
+  }
   if (!url) return null;
   const base = String(item.bookingLabel || inferVenueLabel(url, item.categoryRaw)).replace(/\s*↗\s*$/u, "").trim() || "View";
   return { url, label: `${base} ↗` };

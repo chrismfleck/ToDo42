@@ -38,7 +38,7 @@ Cloudflare Workers Static Assets rewrites (`web-companion/_redirects`) target `/
 
 Apple App Site Association: `web-companion/.well-known/apple-app-site-association` (paths `/save*`, Team ID `Q392X463G9` from `DEVELOPMENT_TEAM`). `_headers` serves that file as `Content-Type: application/json`.
 
-Public pages show no heart icons. Each card’s blue **Save4Two** button goes to `/save?...`. Venue/affiliate buttons use optional `TDItem.bookingURL` / `bookingLabel` (`Reserve ↗` / `Book ↗` / `Shop ↗` / `View ↗`).
+Public pages show no heart icons. Each card’s blue **Save4Two** button goes to `/save?...`. Coral venue buttons use `TDItem.bookingURL` when set, otherwise the item’s main `urlString` when it is not Instagram/TikTok. Labels (`Reserve ↗` / `Book ↗` / `Shop ↗` / `View ↗`) come from the URL and category.
 
 Without a live CloudKit token, use the demo routes below. Unknown handles show a clean error, not the token-paste screen.
 
