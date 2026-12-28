@@ -669,16 +669,59 @@ body.creator-mode .app {
 }
 
 .creator-app-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
   flex: 0 0 auto;
   background: #3d6fe0;
   color: #fff;
-  font-size: 13px;
+  font-size: 12px;
   font-weight: 700;
-  padding: 7px 12px;
+  padding: 5px 10px 5px 11px;
   border-radius: 999px;
   text-decoration: none;
   letter-spacing: 0.01em;
   white-space: nowrap;
+  line-height: 1;
+}
+
+.creator-app-btn img {
+  width: 18px;
+  height: 18px;
+  border-radius: 4px;
+  flex: 0 0 auto;
+  display: block;
+  background: #fff;
+}
+
+@media (max-width: 400px) {
+  .creator-identity {
+    gap: 8px;
+  }
+
+  .creator-avatar {
+    width: 48px;
+    height: 48px;
+  }
+
+  .creator-handle {
+    font-size: 18px;
+  }
+
+  .creator-handle-row {
+    gap: 6px;
+  }
+
+  .creator-app-btn {
+    font-size: 11px;
+    gap: 4px;
+    padding: 4px 8px 4px 9px;
+  }
+
+  .creator-app-btn img {
+    width: 16px;
+    height: 16px;
+  }
 }
 
 .creator-avatar {
@@ -826,14 +869,36 @@ body.creator-mode .app {
 }
 
 .spot-cat {
+  appearance: none;
   flex: 0 0 auto;
+  margin: 0;
+  border: 0;
+  font-family: inherit;
   font-size: 10px;
   font-weight: 700;
+  line-height: 1.2;
   color: #fff;
   background: rgba(61, 111, 224, 0.85);
   padding: 3px 7px;
   border-radius: 999px;
   white-space: nowrap;
+  cursor: pointer;
+  box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.18);
+  transition: filter 0.12s ease, transform 0.12s ease;
+}
+
+.spot-cat:hover,
+.spot-cat:focus-visible {
+  filter: brightness(1.14);
+}
+
+.spot-cat:focus-visible {
+  outline: 2px solid #fff;
+  outline-offset: 1px;
+}
+
+.spot-cat:active {
+  transform: scale(0.96);
 }
 
 .spot-line {

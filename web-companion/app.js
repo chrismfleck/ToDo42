@@ -1600,6 +1600,14 @@ function filteredCreatorItems() {
   return rows.filter((item) => item.categories.includes(cat) || item.categoryRaw === cat);
 }
 
+function applyCreatorCategory(raw) {
+  const next = raw || "all";
+  if (state.creatorCategory === next) return;
+  state.creatorCategory = next;
+  renderCreator();
+  $("creator-tabs")?.querySelector(".creator-tab.active")?.focus();
+}
+
 function renderCreatorTabs() {
   const tabs = $("creator-tabs");
   if (!tabs) return;
@@ -1613,10 +1621,8 @@ function renderCreatorTabs() {
     btn.type = "button";
     btn.className = "creator-tab" + (raw === state.creatorCategory ? " active" : "");
     btn.textContent = raw === "all" ? "All" : categoryPill(raw);
-    btn.addEventListener("click", () => {
-      state.creatorCategory = raw;
-      renderCreator();
-    });
+    btn.setAttribute("aria-pressed", raw === state.creatorCategory ? "true" : "false");
+    btn.addEventListener("click", () => applyCreatorCategory(raw));
     tabs.appendChild(btn);
   }
 }
@@ -1655,16 +1661,46 @@ function renderSpotCard(item) {
   body.className = "spot-body";
   const venue = venueAction(item);
   const line = spotLine(item);
-  body.innerHTML = `
-    <div class="spot-top">
-      <div class="spot-title">${escapeHTML(item.title || "Untitled")}</div>
-      <span class="spot-cat" style="background:${escapeAttr(CATEGORIES.find((c) => c.raw === item.categoryRaw)?.color || "var(--blue-deep)")}">${escapeHTML(categoryPill(item.categoryRaw))}</span>
-    </div>
-    <p class="spot-line">${escapeHTML(line)}</p>
-    <div class="spot-actions">
-      ${venue ? `<a class="btn-coral" href="${escapeAttr(venue.url)}" target="_blank" rel="noopener noreferrer">${escapeHTML(venue.label)}</a>` : ""}
-      <a class="btn-s42" href="${escapeAttr(saveHandoffURL(item))}" aria-label="Save to Save4Two"><img src="/assets/app-icon.png" alt="" width="22" height="22">Save</a>
-    </div>`;
+  const top = document.createElement("div");
+  top.className = "spot-top";
+  const title = document.createElement("div");
+  title.className = "spot-title";
+  title.textContent = item.title || "Untitled";
+  const catLabel = categoryPill(item.categoryRaw);
+  const catBtn = document.createElement("button");
+  catBtn.type = "button";
+  catBtn.className = "spot-cat";
+  catBtn.textContent = catLabel;
+  catBtn.style.background = CATEGORIES.find((c) => c.raw === item.categoryRaw)?.color || "var(--blue-deep)";
+  catBtn.setAttribute("aria-label", `Show ${catLabel} spots`);
+  catBtn.setAttribute("aria-pressed", item.categoryRaw === state.creatorCategory ? "true" : "false");
+  catBtn.addEventListener("click", (event) => {
+    event.preventDefault();
+    event.stopPropagation();
+    applyCreatorCategory(item.categoryRaw);
+  });
+  top.append(title, catBtn);
+  const lineEl = document.createElement("p");
+  lineEl.className = "spot-line";
+  lineEl.textContent = line;
+  const actions = document.createElement("div");
+  actions.className = "spot-actions";
+  if (venue) {
+    const venueLink = document.createElement("a");
+    venueLink.className = "btn-coral";
+    venueLink.href = venue.url;
+    venueLink.target = "_blank";
+    venueLink.rel = "noopener noreferrer";
+    venueLink.textContent = venue.label;
+    actions.appendChild(venueLink);
+  }
+  const saveLink = document.createElement("a");
+  saveLink.className = "btn-s42";
+  saveLink.href = saveHandoffURL(item);
+  saveLink.setAttribute("aria-label", "Save to Save4Two");
+  saveLink.innerHTML = `<img src="/assets/app-icon.png" alt="" width="22" height="22">Save`;
+  actions.appendChild(saveLink);
+  body.append(top, lineEl, actions);
   card.appendChild(body);
   return card;
 }
