@@ -671,13 +671,13 @@ body.creator-mode .app {
 .creator-app-btn {
   display: inline-flex;
   align-items: center;
-  gap: 5px;
+  gap: 6px;
   flex: 0 0 auto;
   background: #3d6fe0;
   color: #fff;
-  font-size: 12px;
+  font-size: 14.4px;
   font-weight: 700;
-  padding: 5px 10px 5px 11px;
+  padding: 6px 12px 6px 13.2px;
   border-radius: 999px;
   text-decoration: none;
   letter-spacing: 0.01em;
@@ -686,9 +686,9 @@ body.creator-mode .app {
 }
 
 .creator-app-btn img {
-  width: 18px;
-  height: 18px;
-  border-radius: 4px;
+  width: 21.6px;
+  height: 21.6px;
+  border-radius: 4.8px;
   flex: 0 0 auto;
   display: block;
   background: #fff;
@@ -713,14 +713,14 @@ body.creator-mode .app {
   }
 
   .creator-app-btn {
-    font-size: 11px;
-    gap: 4px;
-    padding: 4px 8px 4px 9px;
+    font-size: 13.2px;
+    gap: 4.8px;
+    padding: 4.8px 9.6px 4.8px 10.8px;
   }
 
   .creator-app-btn img {
-    width: 16px;
-    height: 16px;
+    width: 19.2px;
+    height: 19.2px;
   }
 }
 
