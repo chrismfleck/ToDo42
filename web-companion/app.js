@@ -1382,7 +1382,7 @@ function demoItems() {
       location: "Downtown loft · 8pm",
       imageURL: photo,
       bookingURL: "https://www.opentable.com/",
-      bookingLabel: "Reserve",
+      bookingLabel: "Reserve Now",
       sortOrder: 1,
     },
     {
@@ -1395,7 +1395,7 @@ function demoItems() {
       location: "Anna Maria Island",
       imageURL: photo,
       bookingURL: "https://www.airbnb.com/",
-      bookingLabel: "Book",
+      bookingLabel: "Book Now",
       sortOrder: 2,
     },
     {
@@ -1662,7 +1662,7 @@ function renderSpotCard(item) {
     <p class="spot-line">${escapeHTML(line)}</p>
     <div class="spot-actions">
       ${venue ? `<a class="btn-coral" href="${escapeAttr(venue.url)}" target="_blank" rel="noopener noreferrer">${escapeHTML(venue.label)}</a>` : ""}
-      <a class="btn-s42" href="${escapeAttr(saveHandoffURL(item))}">Save4Two</a>
+      <a class="btn-s42" href="${escapeAttr(saveHandoffURL(item))}" aria-label="Save to Save4Two"><img src="/assets/app-icon.png" alt="" width="22" height="22">Save</a>
     </div>`;
   card.appendChild(body);
   return card;

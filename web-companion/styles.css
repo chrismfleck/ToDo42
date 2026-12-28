@@ -847,18 +847,16 @@ body.creator-mode .app {
 
 .spot-actions {
   display: flex;
+  justify-content: flex-start;
+  align-items: center;
   gap: 6px;
 }
 
 .btn-coral,
 .btn-s42 {
-  flex: 1;
-  text-align: center;
   text-decoration: none;
   font-size: 12px;
   font-weight: 700;
-  padding: 7px 8px;
-  border-radius: 10px;
 }
 
 .btn-coral {
@@ -869,6 +867,36 @@ body.creator-mode .app {
 .btn-s42 {
   background: #3d6fe0;
   color: #fff;
+}
+
+.spot-actions .btn-coral {
+  flex: 0 0 auto;
+  width: auto;
+  display: inline-flex;
+  align-items: center;
+  min-height: 30px;
+  padding: 6px 14px;
+  border-radius: 999px;
+  white-space: nowrap;
+}
+
+.spot-actions .btn-s42 {
+  flex: 0 0 auto;
+  width: auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 13px 4px 4px;
+  border-radius: 999px;
+  white-space: nowrap;
+}
+
+.spot-actions .btn-s42 img {
+  width: 22px;
+  height: 22px;
+  border-radius: 50%;
+  display: block;
+  background: #fff;
 }
 
 .creator-foot {

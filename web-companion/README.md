@@ -38,7 +38,7 @@ Cloudflare Workers Static Assets rewrites (`web-companion/_redirects`) target `/
 
 Apple App Site Association: `web-companion/.well-known/apple-app-site-association` (paths `/save*`, Team ID `Q392X463G9` from `DEVELOPMENT_TEAM`). `_headers` serves that file as `Content-Type: application/json`.
 
-Public pages show no heart icons. Each card’s blue **Save4Two** button goes to `/save?...`. Coral venue buttons use `TDItem.bookingURL` when set, otherwise the item’s main `urlString` when it is not Instagram/TikTok. Labels (`Reserve ↗` / `Book ↗` / `Shop ↗` / `View ↗`) come from the URL and category.
+Public pages show no heart icons. Each card’s compact blue **Save** pill (app icon + “Save”) goes to `/save?...`. Coral venue buttons use `TDItem.bookingURL` when set, otherwise the item’s main `urlString` when it is not Instagram/TikTok. Labels (`Reserve Now ↗` / `Book Now ↗` / `Shop ↗` / `View ↗`) come from the URL, category, or an iOS pill.
 
 Creator commissions stay with the creator. If `TDCreatorHandle.amazonTag` is set, Amazon store URLs on coral CTAs get `?tag=` (existing `tag` and `amzn.to` short links are left alone). If `stay22AID` is set, the page loads Stay22 Let Me Allez (`https://scripts.stay22.com/letmeallez.js` with `window.Stay22.params.aid`) so Booking / Expedia / Hotels / Vrbo / Airbnb / TripAdvisor / GetYourGuide / Viator links attribute to that AID. Neither field falls back to a Save4Two ID.
 
