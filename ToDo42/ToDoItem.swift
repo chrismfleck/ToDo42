@@ -204,7 +204,7 @@ final class TodoItem {
     var publicItemID: String = ""
     /// Optional venue / affiliate link shown on the public creator page.
     var bookingURL: String = ""
-    /// Optional stored CTA label. The public web page infers Reserve/Book/Shop/View when this is empty.
+    /// Optional CTA pill: "Reserve Now", "Book Now", or "Shop". Empty lets the web page infer the label.
     var bookingLabel: String = ""
 
     init(

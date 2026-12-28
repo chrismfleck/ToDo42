@@ -385,6 +385,64 @@ private struct CategoryTabStrip: View {
     }
 }
 
+private enum BookingCTA {
+    static let options = ["Reserve Now", "Book Now", "Shop"]
+
+    static func isSelected(_ stored: String, option: String) -> Bool {
+        let value = stored.trimmingCharacters(in: .whitespacesAndNewlines)
+        if value.compare(option, options: [.caseInsensitive, .diacriticInsensitive]) == .orderedSame {
+            return true
+        }
+        switch option {
+        case "Reserve Now":
+            return value.compare("Reserve", options: [.caseInsensitive, .diacriticInsensitive]) == .orderedSame
+        case "Book Now":
+            return value.compare("Book", options: [.caseInsensitive, .diacriticInsensitive]) == .orderedSame
+        default:
+            return false
+        }
+    }
+}
+
+private struct BookingLabelPills: View {
+    @Binding var selection: String
+    @Environment(\.colorScheme) private var colorScheme
+
+    var body: some View {
+        HStack(spacing: 8) {
+            ForEach(BookingCTA.options, id: \.self) { option in
+                let on = BookingCTA.isSelected(selection, option: option)
+                Button {
+                    selection = on ? "" : option
+                } label: {
+                    Text(option)
+                        .font(.system(size: 13, weight: .semibold))
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.75)
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 8)
+                        .frame(maxWidth: .infinity)
+                        .foregroundStyle(on ? Color.white : Palette.brandBlue(colorScheme))
+                        .background(
+                            (on ? Palette.brandBlue(colorScheme) : Palette.card(colorScheme)),
+                            in: Capsule()
+                        )
+                        .overlay {
+                            Capsule()
+                                .strokeBorder(
+                                    on ? Color.clear : Palette.brandBlue(colorScheme).opacity(0.35),
+                                    lineWidth: 1
+                                )
+                        }
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel(option)
+                .accessibilityAddTraits(on ? .isSelected : [])
+            }
+        }
+    }
+}
+
 struct CategoryPickerGrid: View {
     @Binding var selection: Set<ItemCategory>
     var compact: Bool = false
@@ -1676,6 +1734,7 @@ struct ItemDetailView: View {
     @State private var draftLink = ""
     @State private var draftNotes = ""
     @State private var draftBookingURL = ""
+    @State private var draftBookingLabel = ""
     @State private var photoItem: PhotosPickerItem?
     @State private var placeCaption: String?
     @State private var isApplyingPhoto = false
@@ -1805,12 +1864,15 @@ struct ItemDetailView: View {
                             .appCard(cornerRadius: 12, scheme: colorScheme)
 
                         labeledField("Booking / shop link (optional)") {
-                            TextField("https://", text: $draftBookingURL)
-                                .textInputAutocapitalization(.never)
-                                .keyboardType(.URL)
-                                .autocorrectionDisabled()
-                                .padding(12)
-                                .appCard(cornerRadius: 12, scheme: colorScheme)
+                            VStack(alignment: .leading, spacing: 8) {
+                                TextField("https://", text: $draftBookingURL)
+                                    .textInputAutocapitalization(.never)
+                                    .keyboardType(.URL)
+                                    .autocorrectionDisabled()
+                                    .padding(12)
+                                    .appCard(cornerRadius: 12, scheme: colorScheme)
+                                BookingLabelPills(selection: $draftBookingLabel)
+                            }
                         }
                     } else if !item.notes.isEmpty {
                         LockedText(
@@ -2289,6 +2351,7 @@ struct ItemDetailView: View {
         draftLink = item.urlString ?? ""
         draftNotes = item.notes
         draftBookingURL = item.bookingURL
+        draftBookingLabel = item.bookingLabel
         withAnimation(.easeInOut(duration: 0.2)) {
             isEditing = true
         }
@@ -2316,6 +2379,7 @@ struct ItemDetailView: View {
         } else {
             item.bookingURL = OpenableURL.from(booking)?.absoluteString ?? booking
         }
+        item.bookingLabel = draftBookingLabel.trimmingCharacters(in: .whitespacesAndNewlines)
         PairSession.shared.noteLocalEdit(item, kind: "edit")
         withAnimation(.easeInOut(duration: 0.2)) {
             isEditing = false
@@ -2434,6 +2498,7 @@ struct AddItemView: View {
     @State private var urlString = ""
     @State private var notes = ""
     @State private var bookingURL = ""
+    @State private var bookingLabel = ""
     @State private var selectedCategories: Set<ItemCategory> = [.places]
     @State private var photoItem: PhotosPickerItem?
     @State private var photoData: Data?
@@ -2553,10 +2618,13 @@ struct AddItemView: View {
                         .lineLimit(1...4)
                     TextField("Notes", text: $notes, axis: .vertical)
                         .lineLimit(3...6)
-                    TextField("Booking / shop link (optional)", text: $bookingURL)
-                        .textInputAutocapitalization(.never)
-                        .keyboardType(.URL)
-                        .autocorrectionDisabled()
+                    VStack(alignment: .leading, spacing: 8) {
+                        TextField("Booking / shop link (optional)", text: $bookingURL)
+                            .textInputAutocapitalization(.never)
+                            .keyboardType(.URL)
+                            .autocorrectionDisabled()
+                        BookingLabelPills(selection: $bookingLabel)
+                    }
                     CategoryPickerGrid(selection: $selectedCategories, compact: true)
                 } header: {
                     Text("Details")
@@ -2802,6 +2870,7 @@ struct AddItemView: View {
         )
         let booking = bookingURL.trimmingCharacters(in: .whitespacesAndNewlines)
         item.bookingURL = booking.isEmpty ? "" : (OpenableURL.from(booking)?.absoluteString ?? booking)
+        item.bookingLabel = bookingLabel.trimmingCharacters(in: .whitespacesAndNewlines)
         item.isPublic = makePublic
         if makePublic, let pairID = PairSession.shared.pairID {
             item.publicItemID = PublicPairIdentity.cloneItemID(
