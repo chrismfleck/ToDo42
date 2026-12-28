@@ -58,4 +58,15 @@ assert.equal(
   null
 );
 
+{
+  const tiny = actions.resolveSavePageBooking({
+    bookingURL: "",
+    bookingLabel: "",
+    fallbackURL: "https://www.airbnb.com/rooms/preview-tiny",
+    infer: () => "Book",
+  });
+  assert.equal(tiny.label, "Book ↗");
+  assert.equal(tiny.url, "https://www.airbnb.com/rooms/preview-tiny");
+}
+
 console.log("save item actions tests ok");

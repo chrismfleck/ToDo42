@@ -319,25 +319,6 @@ function itemLink(item) {
   }
 }
 
-function hrefDestinationKey(url) {
-  try {
-    const parsed = new URL(String(url || ""), "https://example.com");
-    if (parsed.protocol !== "http:" && parsed.protocol !== "https:") return "";
-    const host = parsed.hostname.replace(/^www\./i, "").toLowerCase();
-    let path = parsed.pathname || "/";
-    if (path.length > 1 && path.endsWith("/")) path = path.slice(0, -1);
-    return `${host}${path}`;
-  } catch {
-    return String(url || "").trim().toLowerCase();
-  }
-}
-
-function sameDestination(a, b) {
-  const left = hrefDestinationKey(a);
-  const right = hrefDestinationKey(b);
-  return Boolean(left) && left === right;
-}
-
 function wrapPhotoLink(node, item) {
   const href = itemLink(item);
   if (!href || !node) return node;
@@ -1820,8 +1801,11 @@ function renderSaveHandoff(item) {
   $("save-credit").textContent = `From ${creatorHandleLabel()}`;
   const venue = savePageBookingAction(item);
   const post = itemLink(item);
+  const taggedPost = post && (globalThis.Save4TwoAffiliate || {}).applyAmazonTag
+    ? globalThis.Save4TwoAffiliate.applyAmazonTag(post, state.creator?.amazonTag)
+    : post;
   const showVenue = Boolean(venue?.url);
-  const showPost = Boolean(post) && !(showVenue && sameDestination(venue.url, post));
+  const showPost = Boolean(taggedPost);
   const actions = $("save-item-actions");
   actions.classList.toggle("has-links", showVenue || showPost);
   actions.classList.toggle("venue-only", showVenue && !showPost);
@@ -1838,7 +1822,7 @@ function renderSaveHandoff(item) {
   }
   const postEl = $("save-open-post");
   if (showPost) {
-    postEl.href = post;
+    postEl.href = taggedPost;
     postEl.textContent = "View ↗";
     postEl.hidden = false;
   } else {
