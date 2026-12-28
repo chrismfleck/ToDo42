@@ -647,12 +647,30 @@ body.creator-mode .app {
 .creator-hero {
   display: flex;
   flex-direction: column;
-  gap: 12px;
   padding: 4px 2px 6px;
 }
 
+.creator-identity {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-width: 0;
+}
+
+.creator-copy {
+  flex: 1;
+  min-width: 0;
+}
+
+.creator-handle-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
 .creator-app-btn {
-  align-self: flex-end;
+  flex: 0 0 auto;
   background: #3d6fe0;
   color: #fff;
   font-size: 13px;
@@ -661,12 +679,7 @@ body.creator-mode .app {
   border-radius: 999px;
   text-decoration: none;
   letter-spacing: 0.01em;
-}
-
-.creator-identity {
-  display: flex;
-  align-items: center;
-  gap: 12px;
+  white-space: nowrap;
 }
 
 .creator-avatar {
@@ -679,9 +692,14 @@ body.creator-mode .app {
 }
 
 .creator-handle {
+  flex: 1 1 auto;
+  min-width: 0;
   font-size: 22px;
   font-weight: 700;
   letter-spacing: -0.02em;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .creator-spots {

@@ -9,7 +9,7 @@ Open `index.html` from a local static server (see Preview). Live site is **https
 ## What this sketch does
 
 - **Public creator pages** at `/@handle` (primary) and `/?view=<code>` (fallback)
-- Compact single-column row cards (no hearts on public pages), category tabs, App Store header button
+- Compact single-column row cards (no hearts on public pages), category tabs, App Store Save4Two button on the same row as `@handle`
 - Exact-spot handoff at `/save?pair=&item=` or `/save?handle=&item=`
 - Private 6-digit pair-code login is tucked behind *Have a pair code? Open on desktop*
 - Sign in with Apple ID through CloudKit JS (after a web API token is configured) for private pair lists
