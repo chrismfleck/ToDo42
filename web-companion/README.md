@@ -150,7 +150,7 @@ python3 web-companion/preview-server.py
 
 If 4173 is already in use, the script picks the next free port and prints the URLs. To force a port: `python3 web-companion/preview-server.py 8787`.
 
-Affiliate helpers: `node web-companion/test_affiliate.js`.
+Affiliate helpers: `node web-companion/test_affiliate.js`. Public-vs-private pair gate: `node web-companion/test_pair_privacy.js`.
 
 Then:
 
@@ -166,23 +166,23 @@ http://127.0.0.1:4173/@missing-handle
 
 ### Public read-only view (`?view=`)
 
-Anyone with the link can open a list **without** Sign in with Apple. The page uses the CloudKit web API token in `config.js` / `config.local.js` to read the **public** database only. Hearts, add, and partner chrome are hidden. The compact creator row-card layout is used.
+Anyone with the link can open a **public** list **without** Sign in with Apple. Private pair codes and private pair IDs show the not-found page and do **not** load items. The signed-in *Have a pair code? Open on desktop* flow is unchanged.
 
-Requires `config.js` (same token as the signed-in companion) for live lists. Create a **separate pair** in the iPhone app if you want a dedicated shareable subset.
+Public lists are the hidden Option A pairs from iOS (`PublicPairIdentity` UUID **version 5**). Private pairs from `createInvite()` are UUID **version 4**. `/save?pair=` uses the same public-only gate. `/@handle` still loads `TDCreatorHandle.publicPairID`.
 
 Local URLs:
 
 ```
-http://127.0.0.1:4173/?view=281089
-http://127.0.0.1:4173/?view=pair-<PAIR_UUID>
-http://127.0.0.1:4173/?view=<PAIR_UUID>
-http://127.0.0.1:4173/?view=281089&title=Our%20Trip
+http://127.0.0.1:4173/?view=<PUBLIC_INVITE_CODE>
+http://127.0.0.1:4173/?view=pair-<PUBLIC_PAIR_UUID>
+http://127.0.0.1:4173/?view=<PUBLIC_PAIR_UUID>
+http://127.0.0.1:4173/?view=<PUBLIC_INVITE_CODE>&title=Our%20Trip
 ```
 
-- `view` accepts the 6-digit iPhone invite code (`TDPairCode` → `pairID`), a bare pair UUID, or `pair-<uuid>`.
+- `view` accepts a 6-digit **public** invite code (`TDPairCode` → public `pairID`), a bare public pair UUID, or `pair-<uuid>`.
 - `title` is optional; otherwise the heading is `hostName & guestName` or **Shared Save4Two List**.
 
-If the token is missing you get a read-only error, not the paste-token or Apple sign-in screens. If the code/id is unknown: “This shared list was not found.”
+If the token is missing you get a read-only error, not the paste-token or Apple sign-in screens. If the code/id is unknown or private: “This shared list was not found.”
 
 ---
 
@@ -210,7 +210,7 @@ Use this after every `web-companion/` fix. Do **not** create a new Cloudflare pr
 | --- | --- |
 | Live URL | https://app.save4two.com |
 | Cloudflare project | **delicate-poetry-5019** |
-| Zip must include | `index.html`, `app.js`, `affiliate.js`, `styles.css`, **`config.js`**, `assets/`, `_redirects`, `_headers`, `.well-known/` |
+| Zip must include | `index.html`, `app.js`, `affiliate.js`, `pair-privacy.js`, `styles.css`, **`config.js`**, `assets/`, `_redirects`, `_headers`, `.well-known/` |
 
 **1. Pull**
 
@@ -232,7 +232,7 @@ You should see `config.js`. Recreate it only if that file is missing (`cp config
 
 ```bash
 cd /Users/chris/ToDo42/web-companion
-zip -r ~/Desktop/save4two-web.zip index.html app.js affiliate.js styles.css config.js assets _redirects _headers .well-known
+zip -r ~/Desktop/save4two-web.zip index.html app.js affiliate.js pair-privacy.js styles.css config.js assets _redirects _headers .well-known
 ```
 
 **4. Replace the live site**

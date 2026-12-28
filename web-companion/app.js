@@ -572,14 +572,11 @@ function publicCategoryRaws() {
   return ordered.length ? ordered : PAGES[0];
 }
 
-function publicViewLink() {
-  const url = new URL(location.href);
-  url.search = "";
-  const view = state.inviteCode || state.pairID;
-  if (view) url.searchParams.set("view", view);
-  const title = publicViewTitleParam();
-  if (title) url.searchParams.set("title", title);
-  return url.toString();
+function assertAnonymousPublicPair(pairID) {
+  const privacy = globalThis.Save4TwoPairPrivacy;
+  if (privacy && privacy.allowsAnonymousPublicAccess(pairID)) return;
+  const err = new Error("No shared list found.");
+  throw err;
 }
 
 async function fetchRecords(names) {
@@ -697,13 +694,18 @@ function applyCategoryJSON(raw) {
   state.categoryTitles = parseCategoryTitlesMap(raw);
 }
 
-async function openPairByCode(code) {
+async function lookupInvitePairID(code) {
   const trimmed = String(code || "").replace(/\D/g, "");
   if (trimmed.length !== 6) throw new Error("Enter the 6-digit invite code from the iPhone.");
   const codeRecord = await fetchOne(`code-${trimmed}`);
   const pairID = fieldValue(codeRecord, "pairID");
   if (!pairID) throw new Error("That code has no pairID.");
-  await loadPair(pairID, trimmed);
+  return { pairID, code: trimmed };
+}
+
+async function openPairByCode(code) {
+  const looked = await lookupInvitePairID(code);
+  await loadPair(looked.pairID, looked.code);
 }
 
 async function loadPair(pairID, inviteCode) {
@@ -846,7 +848,6 @@ function renderHome() {
   show("home-screen");
   document.body.classList.toggle("public-view", state.publicView);
   $("share-footer")?.classList.toggle("hidden", !state.publicView);
-  $("copy-public-link")?.classList.toggle("hidden", state.publicView || !state.pairID);
   $("add-btn")?.classList.toggle("hidden", state.publicView);
   $("switch-pair")?.classList.toggle("hidden", state.publicView);
   if (state.publicView) {
@@ -1803,6 +1804,7 @@ async function loadCreatorByHandle(handle) {
   if (!creator.publicPairID) {
     throw new Error("This creator has no public list yet.");
   }
+  assertAnonymousPublicPair(creator.publicPairID);
   state.creator = creator;
   await loadPair(creator.publicPairID, "");
 }
@@ -1856,6 +1858,7 @@ async function startSaveHandoff() {
     } else if (handle) {
       await loadCreatorByHandle(handle);
     } else if (pair) {
+      assertAnonymousPublicPair(pair);
       await ensurePublicCloudKit();
       state.creator = { handle: "", displayName: "", publicPairID: pair, avatarURL: "assets/app-icon.png" };
       await loadPair(pair, "");
@@ -1870,6 +1873,10 @@ async function startSaveHandoff() {
     }
     renderSaveHandoff(item);
   } catch (error) {
+    if (/no shared list found|not found|no record|NOT_FOUND/i.test(String(error?.message || error?.ckErrorCode || ""))) {
+      showCreatorError("Save4Two", "That spot was not found on this public list.");
+      return;
+    }
     if (error?.message === "NO_TOKEN" || !state.token) {
       showCreatorError(
         "Save4Two",
@@ -1966,16 +1973,6 @@ function wire() {
     if (state.publicView) return;
     show("pair-screen");
   });
-  $("copy-public-link").addEventListener("click", async () => {
-    if (!state.pairID) return;
-    const link = publicViewLink();
-    try {
-      await navigator.clipboard.writeText(link);
-      setStatus("home-status", "Public view link copied.", "ok");
-    } catch {
-      setStatus("home-status", `Copy this link: ${link}`, "ok");
-    }
-  });
   $("pair-code").addEventListener("input", (event) => {
     event.target.value = event.target.value.replace(/\D/g, "").slice(0, 6);
   });
@@ -2033,8 +2030,11 @@ async function startPublicView(raw) {
       // Public database reads can proceed without an Apple ID.
     }
     if (target.kind === "code") {
-      await openPairByCode(target.code);
+      const looked = await lookupInvitePairID(target.code);
+      assertAnonymousPublicPair(looked.pairID);
+      await loadPair(looked.pairID, looked.code);
     } else {
+      assertAnonymousPublicPair(target.pairID);
       await loadPair(target.pairID, "");
     }
     if (state.publicView && publicCategoryRaws()[0]) {
