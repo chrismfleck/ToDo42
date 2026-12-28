@@ -10,7 +10,7 @@ Open `index.html` from a local static server (see Preview). Live site is **https
 
 - **Public creator pages** at `/@handle` (primary) and `/?view=<code>` (fallback)
 - Compact single-column row cards (no hearts on public pages), category tabs, App Store **Install** + icon + **Save4Two** button on the same row as `@handle`. Card category pills filter the page to that category.
-- Exact-spot handoff at `/save?pair=&item=` or `/save?handle=&item=` (coral venue + Open post on row 1; Install Save4Two + Save deep link on row 2)
+- Exact-spot handoff at `/save?pair=&item=` or `/save?handle=&item=` (item page row 1: Book/Reserve/Buy + View ↗, or a wide View ↗; row 2: Install Save4Two + Save)
 - Private 6-digit pair-code login is tucked behind *Have a pair code? Open on desktop*
 - Sign in with Apple ID through CloudKit JS (after a web API token is configured) for private pair lists
 - Add a text item (title / link / notes / category) using only Production-safe CloudKit fields
@@ -150,7 +150,7 @@ python3 web-companion/preview-server.py
 
 If 4173 is already in use, the script picks the next free port and prints the URLs. To force a port: `python3 web-companion/preview-server.py 8787`.
 
-Affiliate helpers: `node web-companion/test_affiliate.js`. Public-vs-private pair gate: `node web-companion/test_pair_privacy.js`.
+Affiliate helpers: `node web-companion/test_affiliate.js`. Public-vs-private pair gate: `node web-companion/test_pair_privacy.js`. Item-page Book/View rules: `node web-companion/test_save_item_actions.js`.
 
 Then:
 
@@ -210,7 +210,7 @@ Use this after every `web-companion/` fix. Do **not** create a new Cloudflare pr
 | --- | --- |
 | Live URL | https://app.save4two.com |
 | Cloudflare project | **delicate-poetry-5019** |
-| Zip must include | `index.html`, `app.js`, `affiliate.js`, `pair-privacy.js`, `styles.css`, **`config.js`**, `assets/`, `_redirects`, `_headers`, `.well-known/` |
+| Zip must include | `index.html`, `app.js`, `affiliate.js`, `pair-privacy.js`, `save-item-actions.js`, `styles.css`, **`config.js`**, `assets/`, `_redirects`, `_headers`, `.well-known/` |
 
 **1. Pull**
 
@@ -232,7 +232,7 @@ You should see `config.js`. Recreate it only if that file is missing (`cp config
 
 ```bash
 cd /Users/chris/ToDo42/web-companion
-zip -r ~/Desktop/save4two-web.zip index.html app.js affiliate.js pair-privacy.js styles.css config.js assets _redirects _headers .well-known
+zip -r ~/Desktop/save4two-web.zip index.html app.js affiliate.js pair-privacy.js save-item-actions.js styles.css config.js assets _redirects _headers .well-known
 ```
 
 **4. Replace the live site**

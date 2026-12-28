@@ -1470,6 +1470,32 @@ function demoItems() {
       bookingLabel: "View",
       sortOrder: 6,
     },
+    {
+      id: "demo-7",
+      title: "Tiny home in the trees",
+      urlString: "https://www.airbnb.com/rooms/preview-tiny",
+      notes: "Sleeps four, outdoor shower",
+      categoryRaw: "places",
+      categories: ["places"],
+      location: "Forest cabin",
+      imageURL: photo,
+      bookingURL: "",
+      bookingLabel: "",
+      sortOrder: 7,
+    },
+    {
+      id: "demo-8",
+      title: "Friday night market",
+      urlString: "https://www.facebook.com/preview-market",
+      notes: "Food trucks until 10",
+      categoryRaw: "fun",
+      categories: ["fun"],
+      location: "Downtown lot",
+      imageURL: photo,
+      bookingURL: "",
+      bookingLabel: "",
+      sortOrder: 8,
+    },
   ].map((item) => ({
     ...item,
     chrisHearted: false,
@@ -1569,6 +1595,22 @@ function venueAction(item) {
     : url;
   const base = String(item.bookingLabel || inferVenueLabel(url, item.categoryRaw)).replace(/\s*↗\s*$/u, "").trim() || "View";
   return { url: tagged, label: `${base} ↗` };
+}
+
+function savePageBookingAction(item) {
+  const helpers = globalThis.Save4TwoSaveItemActions;
+  if (!helpers || typeof helpers.resolveSavePageBooking !== "function") return null;
+  const resolved = helpers.resolveSavePageBooking({
+    bookingURL: item?.bookingURL,
+    bookingLabel: item?.bookingLabel,
+    fallbackURL: itemLink(item),
+    infer: (url) => inferVenueLabel(url, item?.categoryRaw),
+  });
+  if (!resolved?.url || !resolved.label) return null;
+  const tagged = (globalThis.Save4TwoAffiliate || {}).applyAmazonTag
+    ? globalThis.Save4TwoAffiliate.applyAmazonTag(resolved.url, state.creator?.amazonTag)
+    : resolved.url;
+  return { url: tagged, label: resolved.label };
 }
 
 function syncCreatorStay22() {
@@ -1776,7 +1818,7 @@ function renderSaveHandoff(item) {
   $("save-title").textContent = item.title || "Untitled";
   $("save-line").textContent = spotLine(item);
   $("save-credit").textContent = `From ${creatorHandleLabel()}`;
-  const venue = venueAction(item);
+  const venue = savePageBookingAction(item);
   const post = itemLink(item);
   const showVenue = Boolean(venue?.url);
   const showPost = Boolean(post) && !(showVenue && sameDestination(venue.url, post));
@@ -1797,6 +1839,7 @@ function renderSaveHandoff(item) {
   const postEl = $("save-open-post");
   if (showPost) {
     postEl.href = post;
+    postEl.textContent = "View ↗";
     postEl.hidden = false;
   } else {
     postEl.removeAttribute("href");
