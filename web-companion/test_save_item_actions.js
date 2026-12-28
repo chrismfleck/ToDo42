@@ -25,7 +25,7 @@ assert.equal(
     fallbackURL: "https://www.instagram.com/reel/x/",
     infer: () => "Reserve",
   }).label,
-  "Reserve"
+  "Reserve ↗"
 );
 
 assert.equal(
@@ -45,7 +45,7 @@ assert.equal(
     fallbackURL: "https://www.amazon.com/",
     infer: () => "Shop",
   }).label,
-  "Buy"
+  "Buy ↗"
 );
 
 assert.equal(

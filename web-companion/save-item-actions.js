@@ -69,7 +69,7 @@
     const inferred = typeof opts?.infer === "function" ? opts.infer(url) : opts?.inferredLabel;
     const kind = itemBookingKind(bookingLabel, inferred);
     if (!kind || !url) return null;
-    return { url, label: kind };
+    return { url, label: `${kind} ↗` };
   }
 
   const api = {
