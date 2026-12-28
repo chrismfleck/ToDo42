@@ -40,6 +40,8 @@ Apple App Site Association: `web-companion/.well-known/apple-app-site-associatio
 
 Public pages show no heart icons. Each card’s blue **Save4Two** button goes to `/save?...`. Coral venue buttons use `TDItem.bookingURL` when set, otherwise the item’s main `urlString` when it is not Instagram/TikTok. Labels (`Reserve ↗` / `Book ↗` / `Shop ↗` / `View ↗`) come from the URL and category.
 
+Creator commissions stay with the creator. If `TDCreatorHandle.amazonTag` is set, Amazon store URLs on coral CTAs get `?tag=` (existing `tag` and `amzn.to` short links are left alone). If `stay22AID` is set, the page loads Stay22 Let Me Allez (`https://scripts.stay22.com/letmeallez.js` with `window.Stay22.params.aid`) so Booking / Expedia / Hotels / Vrbo / Airbnb / TripAdvisor / GetYourGuide / Viator links attribute to that AID. Neither field falls back to a Save4Two ID.
+
 Without a live CloudKit token, use the demo routes below. Unknown handles show a clean error, not the token-paste screen.
 
 ---
@@ -148,6 +150,8 @@ python3 web-companion/preview-server.py
 
 If 4173 is already in use, the script picks the next free port and prints the URLs. To force a port: `python3 web-companion/preview-server.py 8787`.
 
+Affiliate helpers: `node web-companion/test_affiliate.js`.
+
 Then:
 
 ```
@@ -206,7 +210,7 @@ Use this after every `web-companion/` fix. Do **not** create a new Cloudflare pr
 | --- | --- |
 | Live URL | https://app.save4two.com |
 | Cloudflare project | **delicate-poetry-5019** |
-| Zip must include | `index.html`, `app.js`, `styles.css`, **`config.js`**, `assets/`, `_redirects`, `_headers`, `.well-known/` |
+| Zip must include | `index.html`, `app.js`, `affiliate.js`, `styles.css`, **`config.js`**, `assets/`, `_redirects`, `_headers`, `.well-known/` |
 
 **1. Pull**
 
@@ -228,7 +232,7 @@ You should see `config.js`. Recreate it only if that file is missing (`cp config
 
 ```bash
 cd /Users/chris/ToDo42/web-companion
-zip -r ~/Desktop/save4two-web.zip index.html app.js styles.css config.js assets _redirects _headers .well-known
+zip -r ~/Desktop/save4two-web.zip index.html app.js affiliate.js styles.css config.js assets _redirects _headers .well-known
 ```
 
 **4. Replace the live site**

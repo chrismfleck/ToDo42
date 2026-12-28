@@ -1544,8 +1544,17 @@ function venueAction(item) {
     if (fallback && !isSocialURL(fallback)) url = fallback;
   }
   if (!url) return null;
+  const tagged = (globalThis.Save4TwoAffiliate || {}).applyAmazonTag
+    ? globalThis.Save4TwoAffiliate.applyAmazonTag(url, state.creator?.amazonTag)
+    : url;
   const base = String(item.bookingLabel || inferVenueLabel(url, item.categoryRaw)).replace(/\s*↗\s*$/u, "").trim() || "View";
-  return { url, label: `${base} ↗` };
+  return { url: tagged, label: `${base} ↗` };
+}
+
+function syncCreatorStay22() {
+  const affiliate = globalThis.Save4TwoAffiliate;
+  if (!affiliate || typeof affiliate.syncStay22Loader !== "function") return;
+  affiliate.syncStay22Loader(window, document, state.creator?.stay22AID);
 }
 
 function spotLine(item) {
@@ -1663,6 +1672,7 @@ function renderCreator() {
   state.publicView = true;
   show("creator-screen");
   document.body.classList.add("public-view");
+  syncCreatorStay22();
   const handle = creatorHandleLabel();
   document.title = handle;
   $("creator-handle").textContent = handle;
@@ -1693,6 +1703,7 @@ function renderCreator() {
 function renderSaveHandoff(item) {
   show("save-screen");
   document.body.classList.add("public-view");
+  syncCreatorStay22();
   document.title = item.title ? `${item.title} · Save4Two` : "Save4Two";
   $("save-back").href = creatorBackHref();
   const photo = $("save-photo");
