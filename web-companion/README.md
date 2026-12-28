@@ -10,7 +10,7 @@ Open `index.html` from a local static server (see Preview). Live site is **https
 
 - **Public creator pages** at `/@handle` (primary) and `/?view=<code>` (fallback)
 - Compact single-column row cards (no hearts on public pages), category tabs, App Store **Install** + icon + **Save4Two** button on the same row as `@handle`. Card category pills filter the page to that category.
-- Exact-spot handoff at `/save?pair=&item=` or `/save?handle=&item=`
+- Exact-spot handoff at `/save?pair=&item=` or `/save?handle=&item=` (coral venue + Open post on row 1; Install Save4Two + Save deep link on row 2)
 - Private 6-digit pair-code login is tucked behind *Have a pair code? Open on desktop*
 - Sign in with Apple ID through CloudKit JS (after a web API token is configured) for private pair lists
 - Add a text item (title / link / notes / category) using only Production-safe CloudKit fields

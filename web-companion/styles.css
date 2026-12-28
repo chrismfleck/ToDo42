@@ -1003,9 +1003,95 @@ body.creator-mode .app {
   cursor: pointer;
 }
 
-.save-card .btn {
+.save-item-actions {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  gap: 8px;
+  width: 100%;
   margin-top: 4px;
+  align-items: stretch;
+}
+
+.save-item-actions.has-links {
+  grid-template-rows: 36px auto;
+}
+
+.save-item-actions.has-links #save-venue,
+.save-item-actions.has-links #save-open-post {
+  grid-row: 1;
+}
+
+.save-item-actions.has-links #save-install,
+.save-item-actions.has-links #save-open-app {
+  grid-row: 2;
+}
+
+.save-item-actions.venue-only #save-venue,
+.save-item-actions.post-only #save-open-post {
+  grid-column: 1 / -1;
+}
+
+.save-item-actions #save-venue,
+.save-item-actions #save-open-post {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 100%;
+  min-width: 0;
+  height: 36px;
+  min-height: 36px;
+  margin: 0;
+  padding: 0 12px;
+  border-radius: 999px;
+  font-size: 13.2px;
+  font-weight: 700;
+  line-height: 1;
+  white-space: nowrap;
   text-decoration: none;
+}
+
+.save-item-actions #save-venue[hidden],
+.save-item-actions #save-open-post[hidden] {
+  display: none;
+}
+
+.save-item-actions #save-open-post {
+  background: transparent;
+  color: var(--ink);
+  border: 1px solid rgba(255, 255, 255, 0.32);
+}
+
+.save-item-actions #save-install {
+  justify-self: start;
+  width: max-content;
+  max-width: 100%;
+}
+
+.save-item-actions #save-open-app {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 100%;
+  min-width: 0;
+  height: 100%;
+  min-height: 100%;
+  margin: 0;
+  padding: 0 12px;
+  gap: 6px;
+  font-size: 13.2px;
+  font-weight: 700;
+  line-height: 1;
+  letter-spacing: 0.01em;
+  border-radius: 999px;
+  white-space: nowrap;
+}
+
+.save-item-actions #save-open-app img {
+  width: 20px;
+  height: 20px;
+  border-radius: 50%;
+  display: block;
+  background: #fff;
 }
 
 .save-back {
@@ -1056,15 +1142,6 @@ body.creator-mode .app {
   color: var(--muted);
 }
 
-.save-links {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 8px;
-}
-
-.save-links a {
-  font-size: 13px;
-}
 
 .creator-empty {
   text-align: center;

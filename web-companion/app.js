@@ -319,6 +319,25 @@ function itemLink(item) {
   }
 }
 
+function hrefDestinationKey(url) {
+  try {
+    const parsed = new URL(String(url || ""), "https://example.com");
+    if (parsed.protocol !== "http:" && parsed.protocol !== "https:") return "";
+    const host = parsed.hostname.replace(/^www\./i, "").toLowerCase();
+    let path = parsed.pathname || "/";
+    if (path.length > 1 && path.endsWith("/")) path = path.slice(0, -1);
+    return `${host}${path}`;
+  } catch {
+    return String(url || "").trim().toLowerCase();
+  }
+}
+
+function sameDestination(a, b) {
+  const left = hrefDestinationKey(a);
+  const right = hrefDestinationKey(b);
+  return Boolean(left) && left === right;
+}
+
 function wrapPhotoLink(node, item) {
   const href = itemLink(item);
   if (!href || !node) return node;
@@ -1757,34 +1776,38 @@ function renderSaveHandoff(item) {
   $("save-title").textContent = item.title || "Untitled";
   $("save-line").textContent = spotLine(item);
   $("save-credit").textContent = `From ${creatorHandleLabel()}`;
-  $("save-appstore").href = APP_STORE_URL;
-  const openApp = $("save-open-app");
+  const venue = venueAction(item);
+  const post = itemLink(item);
+  const showVenue = Boolean(venue?.url);
+  const showPost = Boolean(post) && !(showVenue && sameDestination(venue.url, post));
+  const actions = $("save-item-actions");
+  actions.classList.toggle("has-links", showVenue || showPost);
+  actions.classList.toggle("venue-only", showVenue && !showPost);
+  actions.classList.toggle("post-only", !showVenue && showPost);
+  const venueEl = $("save-venue");
+  if (showVenue) {
+    venueEl.href = venue.url;
+    venueEl.textContent = venue.label;
+    venueEl.hidden = false;
+  } else {
+    venueEl.removeAttribute("href");
+    venueEl.textContent = "";
+    venueEl.hidden = true;
+  }
+  const postEl = $("save-open-post");
+  if (showPost) {
+    postEl.href = post;
+    postEl.hidden = false;
+  } else {
+    postEl.removeAttribute("href");
+    postEl.hidden = true;
+  }
+  $("save-install").href = APP_STORE_URL;
   const params = new URLSearchParams();
   if (state.creator?.handle) params.set("handle", state.creator.handle);
   else if (state.pairID) params.set("pair", state.pairID);
   params.set("item", String(item.id || "").replace(/^item-/i, ""));
-  openApp.href = `save4two://save?${params.toString()}`;
-  openApp.classList.remove("hidden");
-  const links = $("save-links");
-  links.innerHTML = "";
-  const href = itemLink(item);
-  if (href) {
-    const a = document.createElement("a");
-    a.href = href;
-    a.target = "_blank";
-    a.rel = "noopener noreferrer";
-    a.textContent = isReelURL(href) ? "Watch Reel" : "Open post";
-    links.appendChild(a);
-  }
-  const venue = venueAction(item);
-  if (venue) {
-    const a = document.createElement("a");
-    a.href = venue.url;
-    a.target = "_blank";
-    a.rel = "noopener noreferrer";
-    a.textContent = venue.label;
-    links.appendChild(a);
-  }
+  $("save-open-app").href = `save4two://save?${params.toString()}`;
 }
 
 function showCreatorError(title, message) {
