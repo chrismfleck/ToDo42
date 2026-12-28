@@ -1676,7 +1676,6 @@ struct ItemDetailView: View {
     @State private var draftLink = ""
     @State private var draftNotes = ""
     @State private var draftBookingURL = ""
-    @State private var draftBookingLabel = ""
     @State private var photoItem: PhotosPickerItem?
     @State private var placeCaption: String?
     @State private var isApplyingPhoto = false
@@ -1805,17 +1804,11 @@ struct ItemDetailView: View {
                             .padding(12)
                             .appCard(cornerRadius: 12, scheme: colorScheme)
 
-                        labeledField("Venue / shop link (optional)") {
+                        labeledField("Booking / shop link (optional)") {
                             TextField("https://", text: $draftBookingURL)
                                 .textInputAutocapitalization(.never)
                                 .keyboardType(.URL)
                                 .autocorrectionDisabled()
-                                .padding(12)
-                                .appCard(cornerRadius: 12, scheme: colorScheme)
-                        }
-                        labeledField("Button label") {
-                            TextField("Reserve, Book, Shop, View", text: $draftBookingLabel)
-                                .textInputAutocapitalization(.words)
                                 .padding(12)
                                 .appCard(cornerRadius: 12, scheme: colorScheme)
                         }
@@ -2296,7 +2289,6 @@ struct ItemDetailView: View {
         draftLink = item.urlString ?? ""
         draftNotes = item.notes
         draftBookingURL = item.bookingURL
-        draftBookingLabel = item.bookingLabel
         withAnimation(.easeInOut(duration: 0.2)) {
             isEditing = true
         }
@@ -2324,7 +2316,6 @@ struct ItemDetailView: View {
         } else {
             item.bookingURL = OpenableURL.from(booking)?.absoluteString ?? booking
         }
-        item.bookingLabel = draftBookingLabel.trimmingCharacters(in: .whitespacesAndNewlines)
         PairSession.shared.noteLocalEdit(item, kind: "edit")
         withAnimation(.easeInOut(duration: 0.2)) {
             isEditing = false
@@ -2443,7 +2434,6 @@ struct AddItemView: View {
     @State private var urlString = ""
     @State private var notes = ""
     @State private var bookingURL = ""
-    @State private var bookingLabel = ""
     @State private var selectedCategories: Set<ItemCategory> = [.places]
     @State private var photoItem: PhotosPickerItem?
     @State private var photoData: Data?
@@ -2563,11 +2553,10 @@ struct AddItemView: View {
                         .lineLimit(1...4)
                     TextField("Notes", text: $notes, axis: .vertical)
                         .lineLimit(3...6)
-                    TextField("Venue / shop link (optional)", text: $bookingURL)
+                    TextField("Booking / shop link (optional)", text: $bookingURL)
                         .textInputAutocapitalization(.never)
                         .keyboardType(.URL)
                         .autocorrectionDisabled()
-                    TextField("Button label (Reserve, Book…)", text: $bookingLabel)
                     CategoryPickerGrid(selection: $selectedCategories, compact: true)
                 } header: {
                     Text("Details")
@@ -2813,7 +2802,6 @@ struct AddItemView: View {
         )
         let booking = bookingURL.trimmingCharacters(in: .whitespacesAndNewlines)
         item.bookingURL = booking.isEmpty ? "" : (OpenableURL.from(booking)?.absoluteString ?? booking)
-        item.bookingLabel = bookingLabel.trimmingCharacters(in: .whitespacesAndNewlines)
         item.isPublic = makePublic
         if makePublic, let pairID = PairSession.shared.pairID {
             item.publicItemID = PublicPairIdentity.cloneItemID(
