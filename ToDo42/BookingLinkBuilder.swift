@@ -53,7 +53,6 @@ enum BookingLinkBuilder {
            urlsEqual(cur, lastGenerated) {
             return true
         }
-        if isAppGenerated(cur) { return true }
         let original = originalLink.trimmingCharacters(in: .whitespacesAndNewlines)
         if !original.isEmpty, urlsEqual(cur, original), isReusableProvider(original) {
             return true
@@ -159,7 +158,7 @@ enum BookingLinkBuilder {
             }
             let hotel = items["hotelname"] ?? ""
             let address = items["address"] ?? ""
-            let term = address.isEmpty ? hotel : address
+            var term = address.isEmpty ? hotel : address
             if !hotel.isEmpty, !address.isEmpty,
                address.range(of: hotel, options: .caseInsensitive) == nil {
                 term = "\(hotel) \(address)"
@@ -279,7 +278,7 @@ enum BookingLinkBuilder {
             "booking.com", "agoda.com", "hotels.com", "hoteles.com", "hoteis.com",
             "vrbo.com", "abritel.fr", "stayz.com.au", "bookabach.co.nz", "fewo-direkt.de",
             "kayak.com", "momondo.com", "hotelscombined.com", "cheapflights.com",
-            "getyourguide.com", "tripadvisor.com", "viator.com", "stay22.com",
+            "getyourguide.com", "stay22.com",
             "trip.com", "abnb.me",
         ]
         if exact.contains(where: { h == $0 || h.hasSuffix("." + $0) }) { return true }
@@ -358,7 +357,11 @@ enum BookingLinkBuilder {
         let host = stripWWW(url.host ?? "")
         var path = url.path
         if path.count > 1, path.hasSuffix("/") { path = String(path.dropLast()) }
-        return "\(host)\(path.lowercased())"
+        let query = (URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems ?? [])
+            .map { "\($0.name)=\($0.value ?? "")" }
+            .sorted()
+            .joined(separator: "&")
+        return "\(host)\(path.lowercased())?\(query)"
     }
 
     private static func coordString(_ value: Double) -> String {

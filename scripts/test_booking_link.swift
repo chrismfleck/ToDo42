@@ -179,10 +179,18 @@ expect(
 expect(
     BookingLinkBuilder.shouldReplace(
         current: "https://www.opentable.com/s?term=Lolas",
+        lastGenerated: "https://www.opentable.com/s?term=Lolas",
+        originalLink: ""
+    ),
+    "Matching last-generated search URL is replaceable"
+)
+expect(
+    !BookingLinkBuilder.shouldReplace(
+        current: "https://www.opentable.com/s?term=Lolas",
         lastGenerated: "",
         originalLink: ""
     ),
-    "OpenTable search is treated as app-generated"
+    "A search URL with no last-generated match is not auto-replaceable"
 )
 expect(
     !BookingLinkBuilder.shouldReplace(
@@ -253,6 +261,65 @@ let strippedAmazon = BookingLinkBuilder.withoutForeignAffiliate(
 )
 expect(query(strippedAmazon, "tag") == nil, "Amazon tag is stripped when saving someone else's spot")
 expect(strippedAmazon.contains("psc=1"), "Non-tag Amazon params are kept")
+
+expect(
+    !BookingLinkBuilder.urlsEqual(
+        "https://www.opentable.com/s?term=Lolas",
+        "https://www.opentable.com/s?term=Lolas%20edited"
+    ),
+    "Different query strings are not equal"
+)
+expect(
+    BookingLinkBuilder.urlsEqual(
+        "https://www.opentable.com/s?term=Lolas&covers=2",
+        "https://www.opentable.com/s?covers=2&term=Lolas"
+    ),
+    "Query item order does not matter"
+)
+expect(
+    !BookingLinkBuilder.shouldReplace(
+        current: "https://www.opentable.com/s?term=Lolas%20edited",
+        lastGenerated: "https://www.opentable.com/s?term=Lolas",
+        originalLink: ""
+    ),
+    "Edited search URL is not treated as the auto-filled one"
+)
+
+expect(
+    !BookingLinkBuilder.isStay22SupportedHost("viator.com"),
+    "Viator is not a Stay22 reuse host"
+)
+expect(
+    !BookingLinkBuilder.isStay22SupportedHost("www.tripadvisor.com"),
+    "Tripadvisor is not a Stay22 reuse host"
+)
+expect(
+    BookingLinkBuilder.isStay22SupportedHost("www.airbnb.com"),
+    "Airbnb stays a Stay22 reuse host"
+)
+
+let tripadvisor = BookingLinkBuilder.bookingURL(
+    pill: "Book Now",
+    title: "Four Seasons",
+    originalLink: "https://www.tripadvisor.com/Hotel_Review-g34438-d123",
+    place: BookingLinkBuilder.Place(locality: "Miami"),
+    stay22AID: "abc",
+    amazonTag: "",
+    creatorHandle: "deena"
+)
+expect(hostPath(tripadvisor) == "www.stay22.com/allez/roam", "Tripadvisor original gets a generated Stay22 link")
+expect(tripadvisor?.contains("tripadvisor.com") != true, "Tripadvisor URL is not reused")
+
+let viator = BookingLinkBuilder.bookingURL(
+    pill: "Book Now",
+    title: "Boat tour",
+    originalLink: "https://www.viator.com/tours/miami/123",
+    place: nil,
+    stay22AID: "abc",
+    amazonTag: "",
+    creatorHandle: "deena"
+)
+expect(hostPath(viator) == "www.stay22.com/allez/roam", "Viator original gets a generated Stay22 link")
 
 if failed == 0 {
     print("All tests passed")

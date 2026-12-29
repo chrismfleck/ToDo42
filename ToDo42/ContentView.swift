@@ -446,6 +446,31 @@ private struct BookingLabelPills: View {
     }
 }
 
+private enum BookingLinkFill {
+    static func snapshotPlace(title: String, link: String, cached: ItemPlace.Fix?) -> BookingLinkBuilder.Place {
+        if let cached {
+            return BookingLinkBuilder.Place(
+                latitude: cached.latitude,
+                longitude: cached.longitude,
+                locality: cached.locality
+            )
+        }
+        let haystack = [link, title].joined(separator: "\n")
+        if let coords = ItemPlace.coordinates(in: haystack) {
+            return BookingLinkBuilder.Place(latitude: coords.0, longitude: coords.1, locality: nil)
+        }
+        return BookingLinkBuilder.Place(latitude: nil, longitude: nil, locality: nil)
+    }
+
+    static func fromFix(_ fix: ItemPlace.Fix?) -> BookingLinkBuilder.Place {
+        BookingLinkBuilder.Place(
+            latitude: fix?.latitude,
+            longitude: fix?.longitude,
+            locality: fix?.locality
+        )
+    }
+}
+
 private struct BookingLinkPreviewButton: View {
     let urlString: String
     @Environment(\.colorScheme) private var colorScheme
@@ -1758,6 +1783,7 @@ struct ItemDetailView: View {
     @State private var draftBookingURL = ""
     @State private var draftBookingLabel = ""
     @State private var lastAutoFilledBookingURL = ""
+    @State private var bookingFillGeneration = 0
     @State private var photoItem: PhotosPickerItem?
     @State private var placeCaption: String?
     @State private var isApplyingPhoto = false
@@ -2382,11 +2408,13 @@ struct ItemDetailView: View {
         draftBookingLabel = item.bookingLabel
         let storedBooking = item.bookingURL.trimmingCharacters(in: .whitespacesAndNewlines)
         lastAutoFilledBookingURL = storedBooking.isEmpty ? "" : (
-            BookingLinkBuilder.shouldReplace(
-                current: storedBooking,
-                lastGenerated: "",
-                originalLink: item.urlString ?? ""
-            ) ? storedBooking : ""
+            BookingLinkBuilder.isAppGenerated(storedBooking)
+                || BookingLinkBuilder.shouldReplace(
+                    current: storedBooking,
+                    lastGenerated: "",
+                    originalLink: item.urlString ?? ""
+                )
+            ? storedBooking : ""
         )
         withAnimation(.easeInOut(duration: 0.2)) {
             isEditing = true
@@ -2416,6 +2444,7 @@ struct ItemDetailView: View {
             item.bookingURL = OpenableURL.from(booking)?.absoluteString ?? booking
         }
         item.bookingLabel = draftBookingLabel.trimmingCharacters(in: .whitespacesAndNewlines)
+        bookingFillGeneration += 1
         PairSession.shared.noteLocalEdit(item, kind: "edit")
         withAnimation(.easeInOut(duration: 0.2)) {
             isEditing = false
@@ -2433,6 +2462,8 @@ struct ItemDetailView: View {
 
     @MainActor
     private func fillBookingLink(pill: String) async {
+        bookingFillGeneration += 1
+        let generation = bookingFillGeneration
         let original = draftLink.trimmingCharacters(in: .whitespacesAndNewlines)
         let title = draftTitle.trimmingCharacters(in: .whitespacesAndNewlines)
         let linkChanged = !BookingLinkBuilder.urlsEqual(original, item.urlString ?? "")
@@ -2442,17 +2473,32 @@ struct ItemDetailView: View {
         } else {
             cached = nil
         }
+        let immediate = BookingLinkFill.snapshotPlace(title: title, link: original, cached: cached)
+        guard applyBookingFill(pill: pill, title: title, original: original, place: immediate) else { return }
+        if pill.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { return }
+        if cached != nil { return }
+        let filledURL = lastAutoFilledBookingURL
         let fix = await ItemPlace.resolve(
             urlString: original.isEmpty ? nil : original,
             title: title,
-            cached: cached,
-            cacheKey: cached == nil ? nil : item.id.uuidString
+            cached: nil,
+            cacheKey: nil
         )
-        let place = BookingLinkBuilder.Place(
-            latitude: fix?.latitude ?? cached?.latitude,
-            longitude: fix?.longitude ?? cached?.longitude,
-            locality: fix?.locality ?? cached?.locality
-        )
+        guard generation == bookingFillGeneration else { return }
+        guard isEditing else { return }
+        guard BookingCTA.isSelected(draftBookingLabel, option: pill) else { return }
+        guard BookingLinkBuilder.urlsEqual(draftBookingURL, filledURL) else { return }
+        let refined = BookingLinkFill.fromFix(fix)
+        _ = applyBookingFill(pill: pill, title: title, original: original, place: refined)
+    }
+
+    @MainActor
+    private func applyBookingFill(
+        pill: String,
+        title: String,
+        original: String,
+        place: BookingLinkBuilder.Place
+    ) -> Bool {
         guard let result = BookingLinkBuilder.applyPill(
             pill,
             currentURL: draftBookingURL,
@@ -2463,9 +2509,10 @@ struct ItemDetailView: View {
             stay22AID: pairSession.stay22AID,
             amazonTag: pairSession.amazonTag,
             creatorHandle: pairSession.creatorHandle
-        ) else { return }
+        ) else { return false }
         draftBookingURL = result.url
         lastAutoFilledBookingURL = result.lastGenerated
+        return true
     }
 }
 
@@ -2573,6 +2620,7 @@ struct AddItemView: View {
     @State private var bookingURL = ""
     @State private var bookingLabel = ""
     @State private var lastAutoFilledBookingURL = ""
+    @State private var bookingFillGeneration = 0
     @State private var selectedCategories: Set<ItemCategory> = [.places]
     @State private var photoItem: PhotosPickerItem?
     @State private var photoData: Data?
@@ -2745,6 +2793,7 @@ struct AddItemView: View {
                 await desktopInbox.refresh(pairID: pairSession.pairID)
             }
             .onAppear { selectedCategories = [category] }
+            .onDisappear { bookingFillGeneration += 1 }
             .onChange(of: photoItem) { _, newItem in
                 Task { await loadPickedPhoto(newItem) }
             }
@@ -2969,32 +3018,48 @@ struct AddItemView: View {
 
     @MainActor
     private func fillBookingLink(pill: String) async {
+        bookingFillGeneration += 1
+        let generation = bookingFillGeneration
         let original = (resolvedLink ?? urlString).trimmingCharacters(in: .whitespacesAndNewlines)
         let itemTitle = title.trimmingCharacters(in: .whitespacesAndNewlines)
+        let immediate = BookingLinkFill.snapshotPlace(title: itemTitle, link: original, cached: nil)
+        guard applyBookingFill(pill: pill, title: itemTitle, original: original, place: immediate) else { return }
+        if pill.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { return }
+        let filledURL = lastAutoFilledBookingURL
         let fix = await ItemPlace.resolve(
             urlString: original.isEmpty ? nil : original,
             title: itemTitle,
             cached: nil,
             cacheKey: nil
         )
-        let place = BookingLinkBuilder.Place(
-            latitude: fix?.latitude,
-            longitude: fix?.longitude,
-            locality: fix?.locality
-        )
+        guard generation == bookingFillGeneration else { return }
+        guard BookingCTA.isSelected(bookingLabel, option: pill) else { return }
+        guard BookingLinkBuilder.urlsEqual(bookingURL, filledURL) else { return }
+        let refined = BookingLinkFill.fromFix(fix)
+        _ = applyBookingFill(pill: pill, title: itemTitle, original: original, place: refined)
+    }
+
+    @MainActor
+    private func applyBookingFill(
+        pill: String,
+        title: String,
+        original: String,
+        place: BookingLinkBuilder.Place
+    ) -> Bool {
         guard let result = BookingLinkBuilder.applyPill(
             pill,
             currentURL: bookingURL,
             lastGenerated: lastAutoFilledBookingURL,
-            title: itemTitle,
+            title: title,
             originalLink: original,
             place: place,
             stay22AID: pairSession.stay22AID,
             amazonTag: pairSession.amazonTag,
             creatorHandle: pairSession.creatorHandle
-        ) else { return }
+        ) else { return false }
         bookingURL = result.url
         lastAutoFilledBookingURL = result.lastGenerated
+        return true
     }
 }
 
