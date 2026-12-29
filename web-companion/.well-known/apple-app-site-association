@@ -1,0 +1,11 @@
+{
+  "applinks": {
+    "apps": [],
+    "details": [
+      {
+        "appID": "Q392X463G9.com.chrisfleck.ToDo42",
+        "paths": [ "/save*" ]
+      }
+    ]
+  }
+}
