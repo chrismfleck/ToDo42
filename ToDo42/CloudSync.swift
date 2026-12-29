@@ -3522,12 +3522,12 @@ final class CloudSync {
             title: title,
             category: ItemCategory.parse(spot.categoryRaw).first ?? .places,
             categories: ItemCategory.parse(spot.categoryRaw),
-            urlString: spot.urlString.isEmpty ? nil : spot.urlString,
+            urlString: spot.urlString.isEmpty ? nil : BookingLinkBuilder.withoutForeignAffiliate(spot.urlString),
             imageData: spot.imageData,
             notes: spot.notes,
             pairID: PairSession.shared.pairID
         )
-        item.bookingURL = spot.bookingURL
+        item.bookingURL = BookingLinkBuilder.withoutForeignAffiliate(spot.bookingURL)
         item.bookingLabel = spot.bookingLabel
         modelContext.insert(item)
         try? modelContext.save()
