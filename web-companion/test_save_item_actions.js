@@ -69,4 +69,34 @@ assert.equal(
   assert.equal(tiny.url, "https://www.airbnb.com/rooms/preview-tiny");
 }
 
+{
+  const stay22 = actions.resolveSavePageBooking({
+    bookingURL: "https://www.stay22.com/allez/roam?aid=x&hotelname=Four%20Seasons",
+    bookingLabel: "Book Now",
+    fallbackURL: "https://www.instagram.com/reel/x/",
+    infer: () => "Book",
+  });
+  assert.equal(stay22.label, "Book ↗");
+}
+
+{
+  const reserve = actions.resolveSavePageBooking({
+    bookingURL: "https://www.opentable.com/s?term=Lolas%20on%20the%20Water",
+    bookingLabel: "Reserve Now",
+    fallbackURL: "https://www.instagram.com/reel/x/",
+    infer: () => "Reserve",
+  });
+  assert.equal(reserve.label, "Reserve ↗");
+}
+
+{
+  const shop = actions.resolveSavePageBooking({
+    bookingURL: "https://www.amazon.com/s?k=Le%20Creuset&tag=deena-20",
+    bookingLabel: "Shop",
+    fallbackURL: "https://www.instagram.com/p/x/",
+    infer: () => "Shop",
+  });
+  assert.equal(shop.label, "Buy ↗");
+}
+
 console.log("save item actions tests ok");

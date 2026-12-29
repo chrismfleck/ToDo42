@@ -112,4 +112,67 @@ function mockDoc() {
   assert.equal(doc.nodes.length, 1);
 }
 
+{
+  const rewritten = affiliate.rewriteStay22Allez(
+    "https://www.stay22.com/allez/roam?aid=other-aid&hotelname=Four%20Seasons&address=Miami&campaign=other",
+    "DeenaAID"
+  );
+  const parsed = new URL(rewritten);
+  assert.equal(parsed.searchParams.get("aid"), "deenaaid");
+  assert.equal(parsed.searchParams.get("hotelname"), "Four Seasons");
+  assert.equal(parsed.searchParams.get("campaign"), "other");
+}
+
+{
+  const fallback = affiliate.rewriteStay22Allez(
+    "https://www.stay22.com/allez/roam?aid=other-aid&hotelname=Four%20Seasons&address=Miami",
+    ""
+  );
+  const parsed = new URL(fallback);
+  assert.equal(parsed.hostname, "www.booking.com");
+  assert.equal(parsed.searchParams.get("ss"), "Four Seasons Miami");
+  assert.equal(parsed.searchParams.get("aid"), null);
+}
+
+{
+  const fromLink = affiliate.rewriteStay22Allez(
+    "https://www.stay22.com/allez/booking?aid=other&link=" +
+      encodeURIComponent("https://www.booking.com/hotel/us/four-seasons.html"),
+    ""
+  );
+  assert.equal(fromLink, "https://www.booking.com/hotel/us/four-seasons.html");
+}
+
+{
+  const search = affiliate.attributeAmazon(
+    "https://www.amazon.com/s?k=Le+Creuset&tag=other-20",
+    "deena-20"
+  );
+  assert.equal(new URL(search).searchParams.get("tag"), "deena-20");
+}
+
+{
+  const stripped = affiliate.attributeAmazon(
+    "https://www.amazon.com/s?k=Le+Creuset&tag=other-20",
+    ""
+  );
+  assert.equal(new URL(stripped).searchParams.get("tag"), null);
+}
+
+{
+  const product = affiliate.attributeAmazon(
+    "https://www.amazon.com/dp/B0DEMO?tag=pasted-20&psc=1",
+    "deena-20"
+  );
+  assert.equal(product, "https://www.amazon.com/dp/B0DEMO?tag=pasted-20&psc=1");
+}
+
+{
+  const credited = affiliate.attributeCreatorLinks(
+    "https://www.stay22.com/allez/roam?aid=other-aid&hotelname=Four%20Seasons",
+    { stay22AID: "page-aid", amazonTag: "deena-20" }
+  );
+  assert.equal(new URL(credited).searchParams.get("aid"), "page-aid");
+}
+
 console.log("affiliate tests ok");

@@ -1571,11 +1571,9 @@ function venueAction(item) {
     if (fallback && !isSocialURL(fallback)) url = fallback;
   }
   if (!url) return null;
-  const tagged = (globalThis.Save4TwoAffiliate || {}).applyAmazonTag
-    ? globalThis.Save4TwoAffiliate.applyAmazonTag(url, state.creator?.amazonTag)
-    : url;
-  const base = String(item.bookingLabel || inferVenueLabel(url, item.categoryRaw)).replace(/\s*↗\s*$/u, "").trim() || "View";
-  return { url: tagged, label: `${base} ↗` };
+  const credited = creditCreatorBookingURL(url);
+  const base = String(item.bookingLabel || inferVenueLabel(credited, item.categoryRaw)).replace(/\s*↗\s*$/u, "").trim() || "View";
+  return { url: credited, label: `${base} ↗` };
 }
 
 function savePageBookingAction(item) {
@@ -1588,10 +1586,21 @@ function savePageBookingAction(item) {
     infer: (url) => inferVenueLabel(url, item?.categoryRaw),
   });
   if (!resolved?.url || !resolved.label) return null;
-  const tagged = (globalThis.Save4TwoAffiliate || {}).applyAmazonTag
-    ? globalThis.Save4TwoAffiliate.applyAmazonTag(resolved.url, state.creator?.amazonTag)
-    : resolved.url;
-  return { url: tagged, label: resolved.label };
+  return { url: creditCreatorBookingURL(resolved.url), label: resolved.label };
+}
+
+function creditCreatorBookingURL(url) {
+  const affiliate = globalThis.Save4TwoAffiliate;
+  if (affiliate && typeof affiliate.attributeCreatorLinks === "function") {
+    return affiliate.attributeCreatorLinks(url, {
+      stay22AID: state.creator?.stay22AID,
+      amazonTag: state.creator?.amazonTag,
+    });
+  }
+  if (affiliate && typeof affiliate.applyAmazonTag === "function") {
+    return affiliate.applyAmazonTag(url, state.creator?.amazonTag);
+  }
+  return url;
 }
 
 function syncCreatorStay22() {
