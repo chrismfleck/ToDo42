@@ -385,6 +385,111 @@ private struct CategoryTabStrip: View {
     }
 }
 
+private enum BookingCTA {
+    static let options = ["Reserve Now", "Book Now", "Shop"]
+
+    static func isSelected(_ stored: String, option: String) -> Bool {
+        let value = stored.trimmingCharacters(in: .whitespacesAndNewlines)
+        if value.compare(option, options: [.caseInsensitive, .diacriticInsensitive]) == .orderedSame {
+            return true
+        }
+        switch option {
+        case "Reserve Now":
+            return value.compare("Reserve", options: [.caseInsensitive, .diacriticInsensitive]) == .orderedSame
+        case "Book Now":
+            return value.compare("Book", options: [.caseInsensitive, .diacriticInsensitive]) == .orderedSame
+        default:
+            return false
+        }
+    }
+}
+
+private struct BookingLabelPills: View {
+    @Binding var selection: String
+    var onPillTap: ((String) -> Void)? = nil
+    @Environment(\.colorScheme) private var colorScheme
+
+    var body: some View {
+        HStack(spacing: 8) {
+            ForEach(BookingCTA.options, id: \.self) { option in
+                let on = BookingCTA.isSelected(selection, option: option)
+                Button {
+                    let next = on ? "" : option
+                    selection = next
+                    onPillTap?(next)
+                } label: {
+                    Text(option)
+                        .font(.system(size: 13, weight: .semibold))
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.75)
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 8)
+                        .frame(maxWidth: .infinity)
+                        .foregroundStyle(on ? Color.white : Palette.brandBlue(colorScheme))
+                        .background(
+                            (on ? Palette.brandBlue(colorScheme) : Palette.card(colorScheme)),
+                            in: Capsule()
+                        )
+                        .overlay {
+                            Capsule()
+                                .strokeBorder(
+                                    on ? Color.clear : Palette.brandBlue(colorScheme).opacity(0.35),
+                                    lineWidth: 1
+                                )
+                        }
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel(option)
+                .accessibilityAddTraits(on ? .isSelected : [])
+            }
+        }
+    }
+}
+
+private enum BookingLinkFill {
+    static func snapshotPlace(title: String, link: String, cached: ItemPlace.Fix?) -> BookingLinkBuilder.Place {
+        if let cached {
+            return BookingLinkBuilder.Place(
+                latitude: cached.latitude,
+                longitude: cached.longitude,
+                locality: cached.locality
+            )
+        }
+        let haystack = [link, title].joined(separator: "\n")
+        if let coords = ItemPlace.coordinates(in: haystack) {
+            return BookingLinkBuilder.Place(latitude: coords.0, longitude: coords.1, locality: nil)
+        }
+        return BookingLinkBuilder.Place(latitude: nil, longitude: nil, locality: nil)
+    }
+
+    static func fromFix(_ fix: ItemPlace.Fix?) -> BookingLinkBuilder.Place {
+        BookingLinkBuilder.Place(
+            latitude: fix?.latitude,
+            longitude: fix?.longitude,
+            locality: fix?.locality
+        )
+    }
+}
+
+private struct BookingLinkPreviewButton: View {
+    let urlString: String
+    @Environment(\.colorScheme) private var colorScheme
+
+    var body: some View {
+        if let url = OpenableURL.from(urlString) {
+            Button {
+                OpenableURL.presentInSafari(url)
+            } label: {
+                Text("Preview")
+                    .font(.system(size: 13, weight: .semibold))
+                    .foregroundStyle(Palette.brandBlue(colorScheme))
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("Preview booking link")
+        }
+    }
+}
+
 struct CategoryPickerGrid: View {
     @Binding var selection: Set<ItemCategory>
     var compact: Bool = false
@@ -435,6 +540,7 @@ struct ContentView: View {
     @State private var reorderDrag: ReorderDrag?
     @State private var rowHeights: [UUID: CGFloat] = [:]
     @State private var syncPollTask: Task<Void, Never>?
+    @State private var pendingSaveInbound: SaveInboundLink?
 
     private static let hasLeftListEditKey = "todo42.hasLeftListEditMode"
     private static let headerIconHit: CGFloat = 44
@@ -563,6 +669,10 @@ struct ContentView: View {
                 .environment(CategoryNames.shared)
                 .environment(HomeBase.shared)
         }
+        .sheet(item: $pendingSaveInbound) { link in
+            SaveInboundSheet(link: link)
+                .environment(PairSession.shared)
+        }
         .onAppear {
             ItemStore.migrateUnscopedItems(in: modelContext, to: pairSession.pairID)
             ItemStore.purgeBlankTitleGhosts(in: modelContext)
@@ -603,8 +713,11 @@ struct ContentView: View {
             startSyncPolling()
         }
         .onOpenURL { url in
-            guard let itemID = ItemOpenLink.itemID(from: url) else { return }
-            openLinkedItem(itemID)
+            handleInboundURL(url)
+        }
+        .onContinueUserActivity(NSUserActivityTypeBrowsingWeb) { activity in
+            guard let url = activity.webpageURL else { return }
+            handleInboundURL(url)
         }
         .onReceive(NotificationCenter.default.publisher(for: .todo42OpenItem)) { note in
             guard let itemID = note.object as? UUID else { return }
@@ -1011,6 +1124,15 @@ struct ContentView: View {
         if let cat = PairSession.shared.takeRevealCategory() {
             selectCategory(cat)
         }
+    }
+
+    private func handleInboundURL(_ url: URL) {
+        if let inbound = SaveInboundLink.parse(url) {
+            pendingSaveInbound = inbound
+            return
+        }
+        guard let itemID = ItemOpenLink.itemID(from: url) else { return }
+        openLinkedItem(itemID)
     }
 
     /// Open the item named by a notification link. If it has not synced in yet,
@@ -1658,6 +1780,10 @@ struct ItemDetailView: View {
     @State private var draftTitle = ""
     @State private var draftLink = ""
     @State private var draftNotes = ""
+    @State private var draftBookingURL = ""
+    @State private var draftBookingLabel = ""
+    @State private var lastAutoFilledBookingURL = ""
+    @State private var bookingFillGeneration = 0
     @State private var photoItem: PhotosPickerItem?
     @State private var placeCaption: String?
     @State private var isApplyingPhoto = false
@@ -1666,6 +1792,8 @@ struct ItemDetailView: View {
     /// Remounts the page once after an external link so TabView height restores.
     @State private var layoutRefresh = 0
     @State private var calendarAlertMessage: String?
+    /// TabView can deliver two taps for one press; the second would unlike.
+    @State private var lastHeartTap = Date.distantPast
 
     private var isGuest: Bool { pairSession.role == .deena }
 
@@ -1783,6 +1911,23 @@ struct ItemDetailView: View {
                             .lineLimit(3...20)
                             .padding(12)
                             .appCard(cornerRadius: 12, scheme: colorScheme)
+
+                        labeledField("Booking / shop link (optional)") {
+                            VStack(alignment: .leading, spacing: 8) {
+                                HStack(alignment: .center, spacing: 8) {
+                                    TextField("https://", text: $draftBookingURL)
+                                        .textInputAutocapitalization(.never)
+                                        .keyboardType(.URL)
+                                        .autocorrectionDisabled()
+                                    BookingLinkPreviewButton(urlString: draftBookingURL)
+                                }
+                                .padding(12)
+                                .appCard(cornerRadius: 12, scheme: colorScheme)
+                                BookingLabelPills(selection: $draftBookingLabel, onPillTap: { pill in
+                                    Task { await fillBookingLink(pill: pill) }
+                                })
+                            }
+                        }
                     } else if !item.notes.isEmpty {
                         LockedText(
                             text: item.notes,
@@ -2010,6 +2155,9 @@ struct ItemDetailView: View {
     }
 
     private func toggleSeatHeart(isPrimarySeat: Bool) {
+        let now = Date()
+        guard now.timeIntervalSince(lastHeartTap) > 0.4 else { return }
+        lastHeartTap = now
         if isPrimarySeat {
             item.chrisHearted.toggle()
         } else {
@@ -2142,13 +2290,11 @@ struct ItemDetailView: View {
                     }
                 }
             }
-            ForEach(1...ItemPhotos.maxExtraSlots, id: \.self) { slot in
-                if let data = item.extraSlotData(slot), let image = UIImage(data: data) {
-                    stackedBitmap(
-                        image,
-                        deleteLabel: "Delete photo \(slot + 1)",
-                        onDelete: { clearExtraPhoto(slot: slot) }
-                    )
+            // Keep Make public with Add photo, above Memories. Extra photos
+            // are tall; putting these after them hid the controls on edit.
+            if isEditing {
+                MakePublicButton(isPublic: item.isPublic) {
+                    CloudSync.shared.setItemPublic(item, isPublic: !item.isPublic)
                 }
             }
             if isEditing, item.photoCount < ItemPhotos.maxCount {
@@ -2166,6 +2312,18 @@ struct ItemDetailView: View {
                 }
                 .buttonStyle(.plain)
                 .accessibilityLabel(item.photoCount == 0 ? "Add photo" : "Add another photo")
+            }
+            if item.hasAnyExtraPhotos {
+                MemoriesHeading()
+            }
+            ForEach(1...ItemPhotos.maxExtraSlots, id: \.self) { slot in
+                if let data = item.extraSlotData(slot), let image = UIImage(data: data) {
+                    stackedBitmap(
+                        image,
+                        deleteLabel: "Delete photo \(slot + 1)",
+                        onDelete: { clearExtraPhoto(slot: slot) }
+                    )
+                }
             }
         }
     }
@@ -2246,6 +2404,18 @@ struct ItemDetailView: View {
         draftTitle = item.title
         draftLink = item.urlString ?? ""
         draftNotes = item.notes
+        draftBookingURL = item.bookingURL
+        draftBookingLabel = item.bookingLabel
+        let storedBooking = item.bookingURL.trimmingCharacters(in: .whitespacesAndNewlines)
+        lastAutoFilledBookingURL = storedBooking.isEmpty ? "" : (
+            BookingLinkBuilder.isAppGenerated(storedBooking)
+                || BookingLinkBuilder.shouldReplace(
+                    current: storedBooking,
+                    lastGenerated: "",
+                    originalLink: item.urlString ?? ""
+                )
+            ? storedBooking : ""
+        )
         withAnimation(.easeInOut(duration: 0.2)) {
             isEditing = true
         }
@@ -2267,6 +2437,14 @@ struct ItemDetailView: View {
         } else {
             item.urlString = OpenableURL.from(trimmedLink)?.absoluteString ?? trimmedLink
         }
+        let booking = draftBookingURL.trimmingCharacters(in: .whitespacesAndNewlines)
+        if booking.isEmpty {
+            item.bookingURL = ""
+        } else {
+            item.bookingURL = OpenableURL.from(booking)?.absoluteString ?? booking
+        }
+        item.bookingLabel = draftBookingLabel.trimmingCharacters(in: .whitespacesAndNewlines)
+        bookingFillGeneration += 1
         PairSession.shared.noteLocalEdit(item, kind: "edit")
         withAnimation(.easeInOut(duration: 0.2)) {
             isEditing = false
@@ -2280,6 +2458,61 @@ struct ItemDetailView: View {
         onEditingChange?(false)
         ItemDeletion.perform(item, in: modelContext)
         dismiss()
+    }
+
+    @MainActor
+    private func fillBookingLink(pill: String) async {
+        bookingFillGeneration += 1
+        let generation = bookingFillGeneration
+        let original = draftLink.trimmingCharacters(in: .whitespacesAndNewlines)
+        let title = draftTitle.trimmingCharacters(in: .whitespacesAndNewlines)
+        let linkChanged = !BookingLinkBuilder.urlsEqual(original, item.urlString ?? "")
+        let cached: ItemPlace.Fix?
+        if !linkChanged, let lat = item.placeLatitude, let lon = item.placeLongitude {
+            cached = ItemPlace.Fix(latitude: lat, longitude: lon, locality: item.placeLocality)
+        } else {
+            cached = nil
+        }
+        let immediate = BookingLinkFill.snapshotPlace(title: title, link: original, cached: cached)
+        guard applyBookingFill(pill: pill, title: title, original: original, place: immediate) else { return }
+        if pill.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { return }
+        if cached != nil { return }
+        let filledURL = lastAutoFilledBookingURL
+        let fix = await ItemPlace.resolve(
+            urlString: original.isEmpty ? nil : original,
+            title: title,
+            cached: nil,
+            cacheKey: nil
+        )
+        guard generation == bookingFillGeneration else { return }
+        guard isEditing else { return }
+        guard BookingCTA.isSelected(draftBookingLabel, option: pill) else { return }
+        guard BookingLinkBuilder.urlsEqual(draftBookingURL, filledURL) else { return }
+        let refined = BookingLinkFill.fromFix(fix)
+        _ = applyBookingFill(pill: pill, title: title, original: original, place: refined)
+    }
+
+    @MainActor
+    private func applyBookingFill(
+        pill: String,
+        title: String,
+        original: String,
+        place: BookingLinkBuilder.Place
+    ) -> Bool {
+        guard let result = BookingLinkBuilder.applyPill(
+            pill,
+            currentURL: draftBookingURL,
+            lastGenerated: lastAutoFilledBookingURL,
+            title: title,
+            originalLink: original,
+            place: place,
+            stay22AID: pairSession.stay22AID,
+            amazonTag: pairSession.amazonTag,
+            creatorHandle: pairSession.creatorHandle
+        ) else { return false }
+        draftBookingURL = result.url
+        lastAutoFilledBookingURL = result.lastGenerated
+        return true
     }
 }
 
@@ -2384,9 +2617,14 @@ struct AddItemView: View {
     @State private var title = ""
     @State private var urlString = ""
     @State private var notes = ""
+    @State private var bookingURL = ""
+    @State private var bookingLabel = ""
+    @State private var lastAutoFilledBookingURL = ""
+    @State private var bookingFillGeneration = 0
     @State private var selectedCategories: Set<ItemCategory> = [.places]
     @State private var photoItem: PhotosPickerItem?
     @State private var photoData: Data?
+    @State private var makePublic = false
     @State private var isLoadingMeta = false
     @State private var isSaving = false
     @State private var lastFetchedLink = ""
@@ -2465,6 +2703,9 @@ struct AddItemView: View {
                 }
 
                 Section {
+                    MakePublicButton(isPublic: makePublic) {
+                        makePublic.toggle()
+                    }
                     PhotosPicker(selection: $photoItem, matching: .images) {
                         if let photoData, let uiImage = UIImage(data: photoData) {
                             HStack(spacing: 12) {
@@ -2499,6 +2740,18 @@ struct AddItemView: View {
                         .lineLimit(1...4)
                     TextField("Notes", text: $notes, axis: .vertical)
                         .lineLimit(3...6)
+                    VStack(alignment: .leading, spacing: 8) {
+                        HStack(alignment: .center, spacing: 8) {
+                            TextField("Booking / shop link (optional)", text: $bookingURL)
+                                .textInputAutocapitalization(.never)
+                                .keyboardType(.URL)
+                                .autocorrectionDisabled()
+                            BookingLinkPreviewButton(urlString: bookingURL)
+                        }
+                        BookingLabelPills(selection: $bookingLabel, onPillTap: { pill in
+                            Task { await fillBookingLink(pill: pill) }
+                        })
+                    }
                     CategoryPickerGrid(selection: $selectedCategories, compact: true)
                 } header: {
                     Text("Details")
@@ -2540,6 +2793,7 @@ struct AddItemView: View {
                 await desktopInbox.refresh(pairID: pairSession.pairID)
             }
             .onAppear { selectedCategories = [category] }
+            .onDisappear { bookingFillGeneration += 1 }
             .onChange(of: photoItem) { _, newItem in
                 Task { await loadPickedPhoto(newItem) }
             }
@@ -2742,6 +2996,16 @@ struct AddItemView: View {
             sortOrder: nextSortOrder,
             pairID: PairSession.shared.pairID
         )
+        let booking = bookingURL.trimmingCharacters(in: .whitespacesAndNewlines)
+        item.bookingURL = booking.isEmpty ? "" : (OpenableURL.from(booking)?.absoluteString ?? booking)
+        item.bookingLabel = bookingLabel.trimmingCharacters(in: .whitespacesAndNewlines)
+        item.isPublic = makePublic
+        if makePublic, let pairID = PairSession.shared.pairID {
+            item.publicItemID = PublicPairIdentity.cloneItemID(
+                original: item.id,
+                privatePairID: pairID
+            ).uuidString
+        }
         modelContext.insert(item)
         PairSession.shared.noteLocalEdit(item, kind: "add")
         if let desktop = pendingDesktopItem {
@@ -2750,6 +3014,52 @@ struct AddItemView: View {
             pendingDesktopItem = nil
         }
         dismiss()
+    }
+
+    @MainActor
+    private func fillBookingLink(pill: String) async {
+        bookingFillGeneration += 1
+        let generation = bookingFillGeneration
+        let original = (resolvedLink ?? urlString).trimmingCharacters(in: .whitespacesAndNewlines)
+        let itemTitle = title.trimmingCharacters(in: .whitespacesAndNewlines)
+        let immediate = BookingLinkFill.snapshotPlace(title: itemTitle, link: original, cached: nil)
+        guard applyBookingFill(pill: pill, title: itemTitle, original: original, place: immediate) else { return }
+        if pill.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { return }
+        let filledURL = lastAutoFilledBookingURL
+        let fix = await ItemPlace.resolve(
+            urlString: original.isEmpty ? nil : original,
+            title: itemTitle,
+            cached: nil,
+            cacheKey: nil
+        )
+        guard generation == bookingFillGeneration else { return }
+        guard BookingCTA.isSelected(bookingLabel, option: pill) else { return }
+        guard BookingLinkBuilder.urlsEqual(bookingURL, filledURL) else { return }
+        let refined = BookingLinkFill.fromFix(fix)
+        _ = applyBookingFill(pill: pill, title: itemTitle, original: original, place: refined)
+    }
+
+    @MainActor
+    private func applyBookingFill(
+        pill: String,
+        title: String,
+        original: String,
+        place: BookingLinkBuilder.Place
+    ) -> Bool {
+        guard let result = BookingLinkBuilder.applyPill(
+            pill,
+            currentURL: bookingURL,
+            lastGenerated: lastAutoFilledBookingURL,
+            title: title,
+            originalLink: original,
+            place: place,
+            stay22AID: pairSession.stay22AID,
+            amazonTag: pairSession.amazonTag,
+            creatorHandle: pairSession.creatorHandle
+        ) else { return false }
+        bookingURL = result.url
+        lastAutoFilledBookingURL = result.lastGenerated
+        return true
     }
 }
 
